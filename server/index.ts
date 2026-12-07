@@ -433,8 +433,11 @@ type SaudiMarketPayload = {
 const BINANCE_REST = process.env.BINANCE_REST ?? 'https://api.binance.com';
 const BINANCE_PUBLIC_REST = process.env.BINANCE_PUBLIC_REST ?? 'https://data-api.binance.vision';
 const BINANCE_FUTURES_REST = 'https://fapi.binance.com';
-const BINANCE_WS = 'wss://stream.binance.com:9443/ws/!ticker@arr';
-const BINANCE_FUTURES_WS = 'wss://fstream.binance.com/ws/!ticker@arr';
+// Public market-data host (same data as stream.binance.com). Override with BINANCE_WS_BASE if needed.
+// The mini-ticker array is used because the full !ticker@arr array delivered no frames in testing.
+const BINANCE_WS_BASE = process.env.BINANCE_WS_BASE ?? 'wss://data-stream.binance.vision';
+const BINANCE_WS = `${BINANCE_WS_BASE}/ws/!miniTicker@arr`;
+const BINANCE_FUTURES_WS = 'wss://fstream.binance.com/ws/!miniTicker@arr';
 const BINANCE_SPOT_TRADE_WS = 'wss://stream.binance.com:9443/stream?streams=';
 const BINANCE_FUTURES_TRADE_WS = 'wss://fstream.binance.com/stream?streams=';
 const SAHMK_API_BASE = (process.env.SAHMK_API_BASE ?? 'https://app.sahmk.sa/api/v1').replace(/\/+$/, '');
@@ -483,7 +486,7 @@ const MIN_SCAN_QUOTE_VOLUME_USDT: Record<TradingVenue, number> = {
   spot: 250_000,
   futures: 750_000
 };
-const TICKER_SNAPSHOT_REFRESH_MS = 60_000;
+const TICKER_SNAPSHOT_REFRESH_MS = 10_000;
 const SCAN_TICKER_STALE_MS = 90_000;
 const CANDLE_CACHE_TTL_MS: Record<Timeframe, number> = {
   '5m': 15_000,
@@ -595,7 +598,15 @@ app.use((req, res, next) => {
   next();
 });
 app.get('/healthz', (_req, res) => {
-  res.json({ ok: true, uptime: process.uptime() });
+  const now = Date.now();
+  res.json({
+    ok: true,
+    uptime: process.uptime(),
+    feeds: {
+      spotAgeMs: lastSpotWsMessageAt ? now - lastSpotWsMessageAt : null,
+      futuresAgeMs: lastFuturesWsMessageAt ? now - lastFuturesWsMessageAt : null
+    }
+  });
 });
 
 type AuthRole = 'admin' | 'user';
@@ -1420,14 +1431,19 @@ function signBinanceParams(secretKey: string, params: URLSearchParams) {
   return crypto.createHmac('sha256', secretKey).update(params.toString()).digest('hex');
 }
 
+// Every outbound request gets a deadline. Without one, a silently dropped connection
+// hangs forever and blocks the startup chain, the price refresh and the chart.
+const OUTBOUND_TIMEOUT_MS = 8000;
+const outboundSignal = () => AbortSignal.timeout(OUTBOUND_TIMEOUT_MS);
+
 async function fetchJsonDirect<T>(url: string, init?: RequestInit) {
-  const response = await fetch(url, init);
+  const response = await fetch(url, { signal: outboundSignal(), ...init });
   if (!response.ok) throw new Error(`Request failed: ${response.status}`);
   return response.json() as Promise<T>;
 }
 
 async function fetchTextDirect(url: string, init?: RequestInit) {
-  const response = await fetch(url, init);
+  const response = await fetch(url, { signal: outboundSignal(), ...init });
   if (!response.ok) throw new Error(`Request failed: ${response.status}`);
   return response.text();
 }
@@ -6726,7 +6742,7 @@ function formatTelegramMessage(title: string, message: string, level: 'info' | '
 }
 
 async function loadSymbols() {
-  const response = await fetch(`${BINANCE_PUBLIC_REST}/api/v3/exchangeInfo`);
+  const response = await fetch(`${BINANCE_PUBLIC_REST}/api/v3/exchangeInfo`, { signal: outboundSignal() });
   const data = await response.json() as {
     symbols: (SymbolInfo & {
       isSpotTradingAllowed?: boolean;
@@ -6767,7 +6783,7 @@ async function loadSymbols() {
 }
 
 async function loadFuturesSymbols() {
-  const response = await fetch(`${BINANCE_FUTURES_REST}/fapi/v1/exchangeInfo`);
+  const response = await fetch(`${BINANCE_FUTURES_REST}/fapi/v1/exchangeInfo`, { signal: outboundSignal() });
   const data = await response.json() as {
     symbols: (SymbolInfo & {
       contractType?: string;
@@ -6844,7 +6860,8 @@ async function fetchCandles(symbol: string, interval: Timeframe, market: Trading
   const baseUrl = market === 'futures' ? BINANCE_FUTURES_REST : BINANCE_PUBLIC_REST;
   const path = market === 'futures' ? '/fapi/v1/klines' : '/api/v3/klines';
   const rawLimit = interval === '10m' ? Math.min(CANDLE_LIMIT_CHART, safeLimit * 2) : safeLimit;
-  const response = await fetch(`${baseUrl}${path}?symbol=${symbol}&interval=${realInterval}&limit=${rawLimit}`);
+  const response = await fetch(`${baseUrl}${path}?symbol=${symbol}&interval=${realInterval}&limit=${rawLimit}`, { signal: outboundSignal() });
+  if (!response.ok) throw new Error(`Binance klines failed (${response.status})`);
   const rows = await response.json() as unknown[][];
   let candles = rows.map(r => ({
     openTime: Number(r[0]),
@@ -7679,21 +7696,16 @@ function tickerSourceForMarket(market: TradingVenue) {
   return market === 'futures' ? futuresTickers : tickers;
 }
 
-function liveTradeSymbolsForMarket(market: TradingVenue) {
-  return market === 'futures' ? futuresLiveTradeSymbols : spotLiveTradeSymbols;
-}
-
+// Keep whichever price is newer. The per-trade stream and the 24h ticker both carry
+// the last price; a watched symbol must not stay frozen just because the trade stream is down.
 function applyMarketTickerUpdate(market: TradingVenue, ticker: PriceTicker) {
   const source = tickerSourceForMarket(market);
   const previous = source.get(ticker.symbol);
-  const liveSymbols = liveTradeSymbolsForMarket(market);
-  source.set(ticker.symbol, liveSymbols.has(ticker.symbol) && previous
-    ? {
-      ...ticker,
-      price: previous.price,
-      eventTime: previous.eventTime
-    }
-    : ticker);
+  if (previous && previous.eventTime > ticker.eventTime) {
+    source.set(ticker.symbol, { ...ticker, price: previous.price, eventTime: previous.eventTime });
+    return;
+  }
+  source.set(ticker.symbol, ticker);
 }
 
 function queueLivePriceBroadcast(market: TradingVenue, ticker: PriceTicker) {
@@ -7713,7 +7725,7 @@ function queueLivePriceBroadcast(market: TradingVenue, ticker: PriceTicker) {
       futuresUpdates
     });
     syncLiveTradeStreams();
-  }, 200);
+  }, 50);
 }
 
 function applyLiveTradePrice(market: TradingVenue, symbol: string, price: number, eventTime: number) {
@@ -7818,50 +7830,96 @@ function syncLiveTradeStreams() {
   syncLiveTradeStream('futures');
 }
 
+// Time of the last message per feed. A watchdog forces a reconnect when a feed goes silent,
+// which is how a half-open TCP connection (no error, no close) is detected.
+let lastSpotWsMessageAt = 0;
+let lastFuturesWsMessageAt = 0;
+const WS_SILENT_TIMEOUT_MS = 15_000;
+const WS_RECONNECT_DELAY_MS = 2000;
+
+type MiniTickerRow = { s: string; c: string; o: string; q: string; E: number };
+
+// Mini-ticker has no change field, so the 24h change is derived from the 24h open, as Binance does.
+function miniTickerToTicker(row: MiniTickerRow): PriceTicker {
+  const price = Number(row.c);
+  const open = Number(row.o);
+  return {
+    symbol: row.s,
+    price,
+    change24h: open > 0 ? ((price - open) / open) * 100 : 0,
+    quoteVolume: Number(row.q),
+    eventTime: row.E
+  };
+}
+
 function connectBinance() {
-  ws?.close();
-  ws = new WebSocket(BINANCE_WS);
-  ws.on('message', raw => {
-    const rows = JSON.parse(raw.toString()) as { s: string; c: string; P: string; q: string; E: number }[];
+  ws?.terminate();
+  const socket = new WebSocket(BINANCE_WS);
+  ws = socket;
+  lastSpotWsMessageAt = Date.now();
+  socket.on('message', raw => {
+    lastSpotWsMessageAt = Date.now();
+    const rows = JSON.parse(raw.toString()) as MiniTickerRow[];
     const updates: PriceTicker[] = [];
     for (const row of rows) {
-      const ticker = { symbol: row.s, price: Number(row.c), change24h: Number(row.P), quoteVolume: Number(row.q), eventTime: row.E };
+      const ticker = miniTickerToTicker(row);
       applyMarketTickerUpdate('spot', ticker);
       updates.push(tickers.get(row.s) ?? ticker);
     }
     broadcast('prices', { ...buildPricesBroadcastPayload(), spotUpdates: updates });
     updateOpenSignals();
   });
-  ws.on('close', () => setTimeout(connectBinance, 3000));
-  ws.on('error', () => ws?.close());
+  socket.on('close', code => {
+    console.warn(`[binance-ws] spot ticker stream closed (code ${code}), reconnecting`);
+    if (ws === socket) setTimeout(connectBinance, WS_RECONNECT_DELAY_MS);
+  });
+  socket.on('error', error => {
+    console.warn('[binance-ws] spot ticker stream error', error.message);
+    socket.terminate();
+  });
 }
 
 function connectBinanceFutures() {
-  futuresWs?.close();
-  futuresWs = new WebSocket(BINANCE_FUTURES_WS);
-  futuresWs.on('message', raw => {
-    const rows = JSON.parse(raw.toString()) as { s: string; c: string; P: string; q: string; E: number }[];
+  futuresWs?.terminate();
+  const socket = new WebSocket(BINANCE_FUTURES_WS);
+  futuresWs = socket;
+  lastFuturesWsMessageAt = Date.now();
+  socket.on('message', raw => {
+    lastFuturesWsMessageAt = Date.now();
+    const rows = JSON.parse(raw.toString()) as MiniTickerRow[];
     const updates: PriceTicker[] = [];
     for (const row of rows) {
-      const ticker = {
-        symbol: row.s,
-        price: Number(row.c),
-        change24h: Number(row.P),
-        quoteVolume: Number(row.q),
-        eventTime: row.E
-      };
+      const ticker = miniTickerToTicker(row);
       applyMarketTickerUpdate('futures', ticker);
       updates.push(futuresTickers.get(row.s) ?? ticker);
     }
     broadcast('prices', { ...buildPricesBroadcastPayload(), futuresUpdates: updates });
     updateOpenSignals();
   });
-  futuresWs.on('close', () => setTimeout(connectBinanceFutures, 3000));
-  futuresWs.on('error', () => futuresWs?.close());
+  socket.on('close', code => {
+    console.warn(`[binance-ws] futures ticker stream closed (code ${code}), reconnecting`);
+    if (futuresWs === socket) setTimeout(connectBinanceFutures, WS_RECONNECT_DELAY_MS);
+  });
+  socket.on('error', error => {
+    console.warn('[binance-ws] futures ticker stream error', error.message);
+    socket.terminate();
+  });
+}
+
+function checkBinanceFeedWatchdog() {
+  const now = Date.now();
+  if (ws && now - lastSpotWsMessageAt > WS_SILENT_TIMEOUT_MS) {
+    console.warn('[binance-ws] spot feed silent, forcing reconnect');
+    ws.terminate();
+  }
+  if (futuresWs && now - lastFuturesWsMessageAt > WS_SILENT_TIMEOUT_MS) {
+    console.warn('[binance-ws] futures feed silent, forcing reconnect');
+    futuresWs.terminate();
+  }
 }
 
 async function pollTickersFallback() {
-  const response = await fetch(`${BINANCE_PUBLIC_REST}/api/v3/ticker/24hr`).catch(() => null);
+  const response = await fetch(`${BINANCE_PUBLIC_REST}/api/v3/ticker/24hr`, { signal: outboundSignal() }).catch(() => null);
   if (!response?.ok) return;
   const rows = await response.json() as { symbol: string; lastPrice: string; priceChangePercent: string; quoteVolume: string; closeTime: number }[];
   const updates: PriceTicker[] = [];
@@ -7882,7 +7940,7 @@ async function pollTickersFallback() {
 }
 
 async function pollFuturesTickersFallback() {
-  const response = await fetch(`${BINANCE_FUTURES_REST}/fapi/v1/ticker/24hr`).catch(() => null);
+  const response = await fetch(`${BINANCE_FUTURES_REST}/fapi/v1/ticker/24hr`, { signal: outboundSignal() }).catch(() => null);
   if (!response?.ok) return;
   const rows = await response.json() as { symbol: string; lastPrice: string; priceChangePercent: string; quoteVolume: string; closeTime: number }[];
   const updates: PriceTicker[] = [];
@@ -8710,6 +8768,11 @@ async function initializeRuntime() {
   await runStartupStep('futures symbols load', loadFuturesSymbols);
   connectBinance();
   connectBinanceFutures();
+  // Price-critical timers start before any awaited startup step, so a slow step can never stop them.
+  setInterval(checkBinanceFeedWatchdog, 5000);
+  setInterval(syncLiveTradeStreams, 1000);
+  setInterval(() => void refreshTickerSnapshots('scheduled'), TICKER_SNAPSHOT_REFRESH_MS);
+  setInterval(() => broadcast('dashboard', getDashboardPayload()), 5000);
   await runStartupStep('spot ticker snapshot', pollTickersFallback);
   await runStartupStep('futures ticker snapshot', pollFuturesTickersFallback);
   ensureSymbolUniversesFromTickers();
@@ -8718,14 +8781,11 @@ async function initializeRuntime() {
   processLedgerSelectionQueue();
   await runStartupStep('market scan', scanMarket);
   await runStartupStep('ledger execution sync', processLedgerExecutions);
-  setInterval(syncLiveTradeStreams, 1000);
-  setInterval(() => void refreshTickerSnapshots('scheduled'), TICKER_SNAPSHOT_REFRESH_MS);
   setInterval(monitorLiveFuturesProtection, 5000);
   setInterval(() => processLedgerSelectionQueue(), 5000);
   setInterval(processLedgerExecutions, 5000);
   setInterval(scanMarket, 60_000);
   setInterval(syncTelegramSubscribersFromBot, 15000);
-  setInterval(() => broadcast('dashboard', getDashboardPayload()), 5000);
 }
 
 server.listen(PORT, () => {

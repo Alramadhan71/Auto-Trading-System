@@ -1622,7 +1622,7 @@ const timeframeSeconds: Record<Timeframe, number> = {
   '1d': 24 * 60 * 60
 };
 
-const priceUiFlushMs = 250;
+const priceUiFlushMs = 50;
 
 type LivePriceListener = (ticker: Ticker) => void;
 const livePriceSnapshots = new Map<string, Ticker>();
