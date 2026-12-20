@@ -416,6 +416,8 @@ type HomeIntelResponse = {
     marketCap: number;
     marketCapRank: number;
     priceChange24h: number;
+    binanceSymbol: string | null;
+    binanceMarket: MarketMode;
   }[];
   news: {
     id: string;
@@ -787,6 +789,21 @@ const ledgerRejectReason = (signal: Pick<Signal, 'ledgerSimulationNotes' | 'ledg
     ? signal.ledgerSimulationNotes?.[0] ?? 'Rejected by ledger simulation.'
     : '';
 
+type CatalogEntry = { symbol: string; baseAsset: string; quoteAsset: string; contractType?: string };
+
+// Shows how old the latest price tick for a market is. Red when the feed is silent for more than 2 seconds.
+function FeedStatusBadge({ label, at }: { label: string; at: number | null }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  if (at === null) return <span className="feed-badge stale">{label}: no feed</span>;
+  const ageMs = now - at;
+  const live = ageMs < 2000;
+  return <span className={`feed-badge ${live ? 'live' : 'stale'}`}>{label}: {live ? 'live' : 'stale'} · {(ageMs / 1000).toFixed(1)}s</span>;
+}
+
 const tradeSearchMatches = (signal: Pick<Signal, 'id' | 'symbol' | 'strategyName'>, query: string) => {
   const normalized = query.trim().toUpperCase();
   if (!normalized) return true;
@@ -871,6 +888,8 @@ function App() {
   const [tickers, setTickers] = useState<Map<string, Ticker>>(new Map());
   const [futuresSymbols, setFuturesSymbols] = useState<SymbolInfo[]>([]);
   const [futuresTickers, setFuturesTickers] = useState<Map<string, Ticker>>(new Map());
+  const [catalog, setCatalog] = useState<{ spot: CatalogEntry[]; futures: CatalogEntry[] }>({ spot: [], futures: [] });
+  const [feedAt, setFeedAt] = useState<{ spot: number | null; futures: number | null }>({ spot: null, futures: null });
   const [spotTop, setSpotTop] = useState<Ticker[]>([]);
   const [futuresTop, setFuturesTop] = useState<Ticker[]>([]);
   const [spotGainers, setSpotGainers] = useState<Ticker[]>([]);
@@ -1031,6 +1050,9 @@ function App() {
           return next;
         });
       }
+      const now = Date.now();
+      if (spotUpdates.length > 0) setFeedAt(prev => ({ ...prev, spot: now }));
+      if (futuresUpdates.length > 0) setFeedAt(prev => ({ ...prev, futures: now }));
       if (pricePayload) {
         setSpotTop(pricePayload.spotTop ?? []);
         setFuturesTop(pricePayload.futuresTop ?? []);
@@ -1187,16 +1209,44 @@ function App() {
     };
   }, [alertsEnabled, toastDuration]);
 
+  // Searches every TRADING symbol Binance lists on both spot and futures, ranked by how closely it matches.
   const searchResults = useMemo(() => {
     const needle = query.trim().toUpperCase();
     if (!needle) return [];
-    const activeSymbols = marketMode === 'spot' ? symbols : futuresSymbols;
-    const activeTickers = marketMode === 'spot' ? tickers : futuresTickers;
-    return activeSymbols
-      .filter(s => s.symbol.includes(needle) || s.baseAsset.includes(needle))
-      .slice(0, 12)
-      .map(s => ({ ...s, ticker: activeTickers.get(s.symbol) }));
-  }, [query, marketMode, symbols, futuresSymbols, tickers, futuresTickers]);
+    const rank = (entry: CatalogEntry) => {
+      if (entry.baseAsset === needle) return 0;
+      if (entry.baseAsset.startsWith(needle)) return 1;
+      if (entry.symbol.startsWith(needle)) return 2;
+      return 3;
+    };
+    const matches: { entry: CatalogEntry; market: MarketMode }[] = [];
+    for (const entry of catalog.spot) {
+      if (entry.symbol.includes(needle) || entry.baseAsset.includes(needle)) matches.push({ entry, market: 'spot' });
+    }
+    for (const entry of catalog.futures) {
+      if (entry.symbol.includes(needle) || entry.baseAsset.includes(needle)) matches.push({ entry, market: 'futures' });
+    }
+    matches.sort((a, b) => rank(a.entry) - rank(b.entry) || a.entry.symbol.localeCompare(b.entry.symbol));
+    return matches.slice(0, 40).map(({ entry, market }) => ({
+      symbol: entry.symbol,
+      baseAsset: entry.baseAsset,
+      quoteAsset: entry.quoteAsset,
+      status: 'TRADING',
+      market,
+      ticker: (market === 'spot' ? tickers : futuresTickers).get(entry.symbol)
+    }));
+  }, [query, catalog, tickers, futuresTickers]);
+
+  useEffect(() => {
+    const loadCatalog = () => {
+      api<{ spot: CatalogEntry[]; futures: CatalogEntry[] }>('/api/market-catalog')
+        .then(data => setCatalog({ spot: data.spot ?? [], futures: data.futures ?? [] }))
+        .catch(() => undefined);
+    };
+    loadCatalog();
+    const id = window.setInterval(loadCatalog, 10 * 60_000);
+    return () => window.clearInterval(id);
+  }, []);
   const openSymbolChart = (symbol: string, market: MarketMode) => {
     setChartSymbol(symbol);
     setChartMarket(market);
@@ -1208,7 +1258,7 @@ function App() {
     for (const item of spotTop.slice(0, 4)) spotSymbols.add(item.symbol);
     for (const item of futuresTop.slice(0, 4)) futuresSymbolsToWatch.add(item.symbol);
     for (const item of searchResults.slice(0, 12)) {
-      if (marketMode === 'spot') spotSymbols.add(item.symbol);
+      if (item.market === 'spot') spotSymbols.add(item.symbol);
       else futuresSymbolsToWatch.add(item.symbol);
     }
     if (chartOpen && chartSymbol) {
@@ -1415,6 +1465,8 @@ function App() {
           symbols={symbols}
           futuresSymbols={futuresSymbols}
           searchResults={searchResults}
+          catalog={catalog}
+          feedAt={feedAt}
           dashboard={dashboard}
           homeIntel={homeIntel}
           spotGainers={spotGainers}
@@ -2764,6 +2816,8 @@ function HomePage({
   symbols,
   futuresSymbols,
   searchResults,
+  catalog,
+  feedAt,
   dashboard,
   homeIntel,
   spotGainers,
@@ -2783,7 +2837,9 @@ function HomePage({
   setQuery: (value: string) => void;
   symbols: SymbolInfo[];
   futuresSymbols: SymbolInfo[];
-  searchResults: (SymbolInfo & { ticker?: Ticker })[];
+  searchResults: (SymbolInfo & { market: MarketMode; ticker?: Ticker })[];
+  catalog: { spot: CatalogEntry[]; futures: CatalogEntry[] };
+  feedAt: { spot: number | null; futures: number | null };
   dashboard: { liveSignals: number; totalSignals: number; monitored: number; monitoredSpot: number; monitoredFutures: number; availableSpot: number; availableFutures: number; selectedStrategies: number; marketScope: StrategyMarketScope; exchange: string };
   homeIntel: HomeIntelResponse | null;
   spotGainers: Ticker[];
@@ -2800,7 +2856,7 @@ function HomePage({
   const majorMarketTitle = isStocks ? 'American Market Workspace' : isSaudiStocks ? 'Saudi Market Workspace' : 'Major Markets';
   const searchPlaceholder = isStocks
     ? 'Search US stock symbols: AAPL, MSFT, NVDA...'
-    : marketMode === 'spot' ? 'Search spot symbols: BTC, ETH, SOL...' : 'Search futures symbols: BTC, ETH, SOL...';
+    : 'Search any Binance spot or futures symbol: BTC, ETH, SOL...';
   const fallbackSpotCount = symbols.length;
   const fallbackFuturesCount = futuresSymbols.length;
   const monitoredCount = marketMode === 'spot'
@@ -2908,11 +2964,16 @@ function HomePage({
         <input value={query} onChange={e => setQuery(e.target.value)} placeholder={searchPlaceholder} />
         <span>{isStocks
           ? `${monitoredCount.toLocaleString('en-US')} cloned market slots active in the US workspace`
-          : `${monitoredCount.toLocaleString('en-US')} ${marketMode} markets actively scanned - ${availableCount.toLocaleString('en-US')} available on Binance`}</span>
+          : `${catalog.spot.length.toLocaleString('en-US')} spot and ${catalog.futures.length.toLocaleString('en-US')} futures symbols listed on Binance`}</span>
       </div>
+      {!isStocks && !isSaudiStocks && <div className="feed-status-row">
+        <FeedStatusBadge label="Spot" at={feedAt.spot} />
+        <FeedStatusBadge label="Futures" at={feedAt.futures} />
+      </div>}
       {searchResults.length > 0 && <section className="results home-results">
-        {searchResults.map(item => <article key={item.symbol} onClick={() => openSymbolChart(item.symbol, marketMode)} role="button" tabIndex={0} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') openSymbolChart(item.symbol, marketMode); }}>
+        {searchResults.map(item => <article key={`${item.market}:${item.symbol}`} onClick={() => openSymbolChart(item.symbol, item.market)} role="button" tabIndex={0} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') openSymbolChart(item.symbol, item.market); }}>
           <strong>{item.symbol}</strong>
+          <small className="market-tag">{item.market === 'spot' ? 'Spot' : 'Futures'}</small>
           <span>{item.baseAsset}/{item.quoteAsset}</span>
           <b>${item.ticker ? fmt(item.ticker.price) : '...'}</b>
           <small className={(item.ticker?.change24h ?? 0) >= 0 ? 'good' : 'bad'}>{item.ticker?.change24h.toFixed(2) ?? '0.00'}%</small>
@@ -3091,7 +3152,7 @@ function HomePage({
         </div>
       </div>
       <div className="home-marketcap-list">
-        {(homeIntel?.marketCap ?? []).slice(0, 6).map(asset => <button key={asset.id} type="button" className="home-marketcap-row" onClick={() => openSymbolChart(`${asset.symbol.toUpperCase()}USDT`, 'spot')}>
+        {(homeIntel?.marketCap ?? []).slice(0, 6).map(asset => <button key={asset.id} type="button" className="home-marketcap-row" disabled={!asset.binanceSymbol} onClick={() => asset.binanceSymbol && openSymbolChart(asset.binanceSymbol, 'spot')}>
           <div className="home-marketcap-rank">#{asset.marketCapRank}</div>
           <div className="home-marketcap-copy">
             <strong>{asset.symbol.toUpperCase()}</strong>

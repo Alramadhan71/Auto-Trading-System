@@ -24204,3 +24204,10 @@ body,
     margin-top: auto !important;
   }
 }
+
+/* Market feed freshness + catalog search */
+.feed-status-row { display: flex; gap: 8px; flex-wrap: wrap; margin: 6px 0 10px; }
+.feed-badge { font-size: 12px; padding: 3px 8px; border-radius: 999px; border: 1px solid currentColor; }
+.feed-badge.live { color: #22c55e; }
+.feed-badge.stale { color: #ef4444; }
+.market-tag { opacity: 0.7; margin-inline-start: 6px; }

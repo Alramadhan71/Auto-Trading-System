@@ -354,6 +354,8 @@ type HomeMarketCapRow = {
   marketCap: number;
   marketCapRank: number;
   priceChange24h: number;
+  binanceSymbol: string | null;
+  binanceMarket: 'spot';
 };
 
 type HomeNewsRow = {
@@ -432,12 +434,13 @@ type SaudiMarketPayload = {
 
 const BINANCE_REST = process.env.BINANCE_REST ?? 'https://api.binance.com';
 const BINANCE_PUBLIC_REST = process.env.BINANCE_PUBLIC_REST ?? 'https://data-api.binance.vision';
-const BINANCE_FUTURES_REST = 'https://fapi.binance.com';
+// Futures hosts can be overridden (e.g. a proxy in an allowed region) when the server's region is restricted.
+const BINANCE_FUTURES_REST = process.env.BINANCE_FUTURES_REST ?? 'https://fapi.binance.com';
 // Public market-data host (same data as stream.binance.com). Override with BINANCE_WS_BASE if needed.
 // The mini-ticker array is used because the full !ticker@arr array delivered no frames in testing.
 const BINANCE_WS_BASE = process.env.BINANCE_WS_BASE ?? 'wss://data-stream.binance.vision';
 const BINANCE_WS = `${BINANCE_WS_BASE}/ws/!miniTicker@arr`;
-const BINANCE_FUTURES_WS = 'wss://fstream.binance.com/ws/!miniTicker@arr';
+const BINANCE_FUTURES_WS = `${process.env.BINANCE_FUTURES_WS_BASE ?? 'wss://fstream.binance.com'}/ws/!miniTicker@arr`;
 const BINANCE_SPOT_TRADE_WS = 'wss://stream.binance.com:9443/stream?streams=';
 const BINANCE_FUTURES_TRADE_WS = 'wss://fstream.binance.com/stream?streams=';
 const SAHMK_API_BASE = (process.env.SAHMK_API_BASE ?? 'https://app.sahmk.sa/api/v1').replace(/\/+$/, '');
@@ -1875,11 +1878,13 @@ async function readBinanceWalletSummary(): Promise<BinanceWalletSummary> {
   return payload;
 }
 
+// 24h quote volume in each pair's quote asset (BTC pairs are in BTC, not USD). Raise to hide illiquid pairs.
+const LEADER_MIN_QUOTE_VOLUME = 0;
+
 function buildHomeTickerLeaders(source: Map<string, PriceTicker>) {
+  // Every listed pair, same universe as Binance's own ranking.
   const rows = [...source.values()]
-    .filter(item => item.symbol.endsWith('USDT') && Number.isFinite(item.change24h) && item.quoteVolume > 0)
-    .sort((a, b) => b.quoteVolume - a.quoteVolume)
-    .slice(0, 240);
+    .filter(item => Number.isFinite(item.change24h) && item.quoteVolume >= LEADER_MIN_QUOTE_VOLUME && item.price > 0);
   return {
     gainers: [...rows].sort((a, b) => b.change24h - a.change24h).slice(0, 6),
     losers: [...rows].sort((a, b) => a.change24h - b.change24h).slice(0, 6)
@@ -1945,17 +1950,28 @@ async function getHomeMarketCapLeaders() {
       market_cap_rank: number;
       price_change_percentage_24h: number;
     };
-    const rows = await fetchJsonDirect<CoinGeckoCoin[]>('https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=6&page=1&sparkline=false&price_change_percentage=24h');
-    const payload = rows.map(row => ({
-      id: row.id,
-      symbol: row.symbol.toUpperCase(),
-      name: row.name,
-      image: row.image,
-      currentPrice: Number(row.current_price ?? 0),
-      marketCap: Number(row.market_cap ?? 0),
-      marketCapRank: Number(row.market_cap_rank ?? 0),
-      priceChange24h: Number(row.price_change_percentage_24h ?? 0)
-    }));
+    const rows = await fetchJsonDirect<CoinGeckoCoin[]>('https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=100&page=1&sparkline=false&price_change_percentage=24h');
+    // Keep only coins Binance actually lists, and link each to its real pair (USDT preferred).
+    const pairByBase = new Map<string, string>();
+    for (const entry of marketCatalog.spot) {
+      const current = pairByBase.get(entry.baseAsset);
+      if (!current || (entry.quoteAsset === 'USDT' && !current.endsWith('USDT'))) pairByBase.set(entry.baseAsset, entry.symbol);
+    }
+    const payload = rows
+      .map(row => ({
+        id: row.id,
+        symbol: row.symbol.toUpperCase(),
+        name: row.name,
+        image: row.image,
+        currentPrice: Number(row.current_price ?? 0),
+        marketCap: Number(row.market_cap ?? 0),
+        marketCapRank: Number(row.market_cap_rank ?? 0),
+        priceChange24h: Number(row.price_change_percentage_24h ?? 0),
+        binanceSymbol: pairByBase.get(row.symbol.toUpperCase()) ?? null,
+        binanceMarket: 'spot' as const
+      }))
+      .filter(row => marketCatalog.spotBaseAssets.size === 0 || row.binanceSymbol !== null)
+      .slice(0, 6);
     homeMarketCapCache = { createdAt: Date.now(), payload };
     homeMarketCapInflight = null;
     return payload;
@@ -6822,6 +6838,64 @@ async function loadFuturesSymbols() {
   invalidateComputedCaches();
 }
 
+// Full Binance listing for search and the markets browser: every TRADING symbol on each market, any quote asset.
+// Separate from the scanner universe (`symbols`/`futuresSymbols`), which stays USDT-only for trading logic.
+type CatalogEntry = { symbol: string; baseAsset: string; quoteAsset: string; contractType?: string };
+type MarketCatalogState = {
+  spot: CatalogEntry[];
+  futures: CatalogEntry[];
+  spotBaseAssets: Set<string>;
+  updatedAt: number | null;
+  lastError: { market: TradingVenue; message: string; at: number } | null;
+};
+const MARKET_CATALOG_REFRESH_MS = 60 * 60_000;
+const marketCatalog: MarketCatalogState = { spot: [], futures: [], spotBaseAssets: new Set(), updatedAt: null, lastError: null };
+
+async function fetchCatalogMarket(market: TradingVenue, spotHost = BINANCE_REST): Promise<CatalogEntry[]> {
+  const url = market === 'spot'
+    ? `${spotHost}/api/v3/exchangeInfo`
+    : `${BINANCE_FUTURES_REST}/fapi/v1/exchangeInfo`;
+  const response = await fetch(url, { signal: AbortSignal.timeout(20_000) });
+  if (!response.ok) throw new Error(`${market} exchangeInfo HTTP ${response.status}`);
+  const data = await response.json() as { symbols?: { symbol: string; baseAsset: string; quoteAsset: string; status: string; contractType?: string }[] };
+  return (data.symbols ?? [])
+    .filter(symbol => symbol.status === 'TRADING')
+    .map(symbol => ({
+      symbol: symbol.symbol,
+      baseAsset: symbol.baseAsset,
+      quoteAsset: symbol.quoteAsset,
+      ...(symbol.contractType ? { contractType: symbol.contractType } : {})
+    }));
+}
+
+async function refreshMarketCatalog() {
+  for (const market of ['spot', 'futures'] as TradingVenue[]) {
+    try {
+      // Official list is on api.binance.com. The public data mirror marks most pairs BREAK, so it is only a fallback.
+      let entries: CatalogEntry[];
+      try {
+        entries = await fetchCatalogMarket(market, BINANCE_REST);
+      } catch (primaryError) {
+        if (market !== 'spot') throw primaryError;
+        console.warn(`[catalog] api.binance.com unavailable, using data mirror: ${primaryError instanceof Error ? primaryError.message : primaryError}`);
+        entries = await fetchCatalogMarket(market, BINANCE_PUBLIC_REST);
+      }
+      if (entries.length === 0) throw new Error('exchangeInfo returned no symbols');
+      if (market === 'spot') {
+        marketCatalog.spot = entries;
+        marketCatalog.spotBaseAssets = new Set(entries.map(entry => entry.baseAsset));
+      } else {
+        marketCatalog.futures = entries;
+      }
+      marketCatalog.updatedAt = Date.now();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      marketCatalog.lastError = { market, message, at: Date.now() };
+      console.warn(`[catalog] ${market} refresh failed, keeping last good list: ${message}`);
+    }
+  }
+}
+
 function fallbackSymbolsFromTickers(source: Map<string, PriceTicker>, market: TradingVenue): SymbolInfo[] {
   return [...source.values()]
     .filter(ticker => ticker.symbol.endsWith('USDT') && ticker.price > 0 && ticker.quoteVolume > 0)
@@ -7920,7 +7994,10 @@ function checkBinanceFeedWatchdog() {
 
 async function pollTickersFallback() {
   const response = await fetch(`${BINANCE_PUBLIC_REST}/api/v3/ticker/24hr`, { signal: outboundSignal() }).catch(() => null);
-  if (!response?.ok) return;
+  if (!response?.ok) {
+    console.warn(`[tickers] spot snapshot failed (${response?.status ?? 'network error'})`);
+    return;
+  }
   const rows = await response.json() as { symbol: string; lastPrice: string; priceChangePercent: string; quoteVolume: string; closeTime: number }[];
   const updates: PriceTicker[] = [];
   for (const row of rows) {
@@ -7987,6 +8064,32 @@ app.get('/api/symbols', (_req, res) => res.json({ symbols, count: symbols.length
 app.get('/api/tickers', (_req, res) => res.json({ tickers: [...tickers.values()], count: tickers.size }));
 app.get('/api/futures-symbols', (_req, res) => res.json({ symbols: futuresSymbols, count: futuresSymbols.length }));
 app.get('/api/futures-tickers', (_req, res) => res.json({ tickers: [...futuresTickers.values()], count: futuresTickers.size }));
+app.get('/api/market-catalog', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-cache');
+  res.json({
+    spot: marketCatalog.spot,
+    futures: marketCatalog.futures,
+    spotCount: marketCatalog.spot.length,
+    futuresCount: marketCatalog.futures.length,
+    updatedAt: marketCatalog.updatedAt,
+    lastError: marketCatalog.lastError
+  });
+});
+app.get('/api/market-health', (_req, res) => {
+  const now = Date.now();
+  const feed = (lastMessageAt: number, tickerCount: number) => ({
+    live: lastMessageAt > 0 && now - lastMessageAt < WS_SILENT_TIMEOUT_MS,
+    lastMessageAt: lastMessageAt || null,
+    lastMessageAgeMs: lastMessageAt ? now - lastMessageAt : null,
+    tickerCount
+  });
+  res.json({
+    serverTime: now,
+    spot: feed(lastSpotWsMessageAt, tickers.size),
+    futures: feed(lastFuturesWsMessageAt, futuresTickers.size),
+    catalog: { spotCount: marketCatalog.spot.length, futuresCount: marketCatalog.futures.length, updatedAt: marketCatalog.updatedAt, lastError: marketCatalog.lastError }
+  });
+});
 app.get('/api/chart', async (req, res) => {
   try {
     const symbol = String(req.query.symbol ?? '').trim().toUpperCase();
@@ -8766,6 +8869,8 @@ async function initializeRuntime() {
   await runStartupStep('telegram subscriber sync', syncTelegramSubscribersFromBot);
   await runStartupStep('spot symbols load', loadSymbols);
   await runStartupStep('futures symbols load', loadFuturesSymbols);
+  await runStartupStep('market catalog', refreshMarketCatalog);
+  setInterval(() => void refreshMarketCatalog(), MARKET_CATALOG_REFRESH_MS);
   connectBinance();
   connectBinanceFutures();
   // Price-critical timers start before any awaited startup step, so a slow step can never stop them.
