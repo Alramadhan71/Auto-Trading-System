@@ -7956,15 +7956,28 @@ function connectBinance() {
 
 // Per-symbol futures rows are collected and published once per second, so the browser gets a steady batch
 // instead of hundreds of messages per second.
-const pendingFuturesRows = new Map<string, MiniTickerRow>();
+// On fstream only bookTicker delivers live data from this region; miniTicker/ticker/aggTrade stay silent.
+// Live price = mid of best bid/ask; 24h change and volume are kept from the REST snapshot (refreshed every 10s).
+type BookTickerRow = { s: string; b: string; a: string };
+const pendingFuturesRows = new Map<string, BookTickerRow>();
 let futuresFlushTimer: NodeJS.Timeout | null = null;
-const FUTURES_SUBSCRIBE_CHUNK = 150;
+const FUTURES_SUBSCRIBE_CHUNK = 100;
 
 function flushFuturesRows() {
   if (pendingFuturesRows.size === 0) return;
   const updates: PriceTicker[] = [];
   for (const row of pendingFuturesRows.values()) {
-    const ticker = miniTickerToTicker(row);
+    const previous = futuresTickers.get(row.s);
+    const bid = Number(row.b);
+    const ask = Number(row.a);
+    if (!(bid > 0) || !(ask > 0)) continue;
+    const ticker: PriceTicker = {
+      symbol: row.s,
+      price: (bid + ask) / 2,
+      change24h: previous?.change24h ?? 0,
+      quoteVolume: previous?.quoteVolume ?? 0,
+      eventTime: Date.now()
+    };
     applyMarketTickerUpdate('futures', ticker);
     updates.push(futuresTickers.get(row.s) ?? ticker);
   }
@@ -7985,7 +7998,7 @@ function connectBinanceFutures() {
   lastFuturesWsMessageAt = Date.now();
   if (!futuresFlushTimer) futuresFlushTimer = setInterval(flushFuturesRows, 1000);
   socket.on('open', () => {
-    const streams = futuresStreamSymbols().map(symbol => `${symbol.toLowerCase()}@miniTicker`);
+    const streams = futuresStreamSymbols().map(symbol => `${symbol.toLowerCase()}@bookTicker`);
     let id = 1;
     for (let i = 0; i < streams.length; i += FUTURES_SUBSCRIBE_CHUNK) {
       socket.send(JSON.stringify({ method: 'SUBSCRIBE', params: streams.slice(i, i + FUTURES_SUBSCRIBE_CHUNK), id: id++ }));
@@ -7994,9 +8007,9 @@ function connectBinanceFutures() {
   });
   socket.on('message', raw => {
     lastFuturesWsMessageAt = Date.now();
-    const message = JSON.parse(raw.toString()) as Partial<MiniTickerRow> & { result?: unknown };
-    if (typeof message.s !== 'string' || typeof message.c !== 'string') return; // subscription acks and other frames
-    pendingFuturesRows.set(message.s, message as MiniTickerRow);
+    const message = JSON.parse(raw.toString()) as Partial<BookTickerRow> & { result?: unknown };
+    if (typeof message.s !== 'string' || typeof message.b !== 'string' || typeof message.a !== 'string') return; // subscription acks and other frames
+    pendingFuturesRows.set(message.s, message as BookTickerRow);
   });
   socket.on('close', code => {
     console.warn(`[binance-ws] futures ticker stream closed (code ${code}), reconnecting`);
