@@ -744,10 +744,10 @@ type SimulationLedgerId = 'all-strategies' | SimulationExperimentId;
 type SimulationViewId = SimulationLedgerId | 'compare';
 
 const simulationExperiments: { id: SimulationExperimentId; name: string; methodology: string }[] = [
-  { id: 'experiment-1', name: 'Experiment 1', methodology: 'Baseline replay for generated trades before applying specialized experiment filters.' },
-  { id: 'experiment-2', name: 'Experiment 2', methodology: 'Medium-risk signals with confidence at 68% or higher and risk capped at 1.6%.' },
-  { id: 'experiment-3', name: 'Experiment 3', methodology: 'Momentum-biased sample using high-risk signals, profit targets from 2.2%, or reward multiples from 2.4R.' },
-  { id: 'experiment-4', name: 'Experiment 4', methodology: 'Controlled-risk sample capped at 1.2% risk with at least 1.8R reward and 62% confidence.' }
+  { id: 'experiment-1', name: 'Demo Trading 1', methodology: 'Baseline replay for generated trades before applying specialized experiment filters.' },
+  { id: 'experiment-2', name: 'Demo Trading 2', methodology: 'Medium-risk signals with confidence at 68% or higher and risk capped at 1.6%.' },
+  { id: 'experiment-3', name: 'Demo Trading 3', methodology: 'Momentum-biased sample using high-risk signals, profit targets from 2.2%, or reward multiples from 2.4R.' },
+  { id: 'experiment-4', name: 'Demo Trading 4', methodology: 'Controlled-risk sample capped at 1.2% risk with at least 1.8R reward and 62% confidence.' }
 ];
 
 const simulationNavItems: { id: SimulationViewId; name: string }[] = [
@@ -1127,6 +1127,10 @@ function App() {
           setExecutionSignals(prev => prev.map(s => s.id === payload.id ? payload : s));
           window.dispatchEvent(new CustomEvent(livePortfolioRefreshEvent));
         }
+        if (type === 'notificationsCleared') {
+          setNotifications([]);
+          setToasts([]);
+        }
         if (type === 'notification') {
           setNotifications(prev => [payload, ...prev.filter(item => item.id !== payload.id)].slice(0, 100));
           if (alertsEnabled) {
@@ -1428,8 +1432,8 @@ function App() {
         </button>
         {!authEntryPage && !isMarketPicker && page !== 'auto-trade' && page !== 'dashboard' && <nav className="shell-nav" aria-label="Primary navigation">
           <button className={page === 'home' ? 'active' : ''} onClick={() => navigateToPage('home')}><span>{marketLabel}</span></button>
-          <button onClick={() => navigateToPage('dashboard')}><span>Research Lab</span></button>
-          <button className="premium" onClick={openAutoTradeLogin}><span>Execution</span></button>
+          <button onClick={() => navigateToPage('dashboard')}><span>Demo Trading</span></button>
+          <button className="premium" onClick={openAutoTradeLogin}><span>Spot &amp; Futures</span></button>
         </nav>}
         <div className="shell-tools">
           {!isMarketPicker && <button type="button" className="home-action" onClick={returnToMarketPicker} aria-label="Back to Home">
@@ -1484,7 +1488,7 @@ function App() {
           notifications={deferredNotifications}
           selected={selected}
           dashboard={dashboard}
-          activeName={appSessionUser?.username || appSessionUser?.name || 'Muslim Alramadhan'}
+          activeName={appSessionUser?.username || appSessionUser?.name || 'Trader'}
           roleLabel={appSessionUser?.role === 'admin' ? 'Admin' : 'User'}
           marketLabel={marketLabel}
           onMarketHome={() => navigateToPage('home')}
@@ -1588,9 +1592,40 @@ function NotificationsPanel({
   signals: Signal[];
   onSelectTrade?: (tradeId: number | null) => void;
 }) {
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [clearBusy, setClearBusy] = useState(false);
+  const clearAllNotifications = async () => {
+    setClearBusy(true);
+    try {
+      await api('/api/notifications/clear', { method: 'POST' });
+      setConfirmClearOpen(false);
+    } catch {
+      window.alert('Could not delete notifications. Please try again.');
+    } finally {
+      setClearBusy(false);
+    }
+  };
   const signalSideById = new Map(signals.map(signal => [signal.id, signal.side]));
   return <section id="dashboard-notifications" className="panel dashboard-notifications-panel">
     <div className="section-title"><h2>Notifications</h2><p>Trade entries and exits.</p></div>
+    <button type="button" className="danger notifications-clear-button" disabled={notifications.length === 0} onClick={() => setConfirmClearOpen(true)}>Delete all</button>
+    {confirmClearOpen && <div className="theme-overlay" role="dialog" aria-modal="true">
+      <div className="theme-modal confirm-modal">
+        <header>
+          <div>
+            <span className="eyebrow">Confirm</span>
+            <h3>Delete all notifications?</h3>
+          </div>
+          <button type="button" onClick={() => setConfirmClearOpen(false)}>Close</button>
+        </header>
+        <p>هل أنت متأكد أنك تريد حذف جميع الإشعارات؟</p>
+        <p>This removes every notification from the list and cannot be undone.</p>
+        <div className="confirm-modal-actions">
+          <button type="button" className="ghost" onClick={() => setConfirmClearOpen(false)} disabled={clearBusy}>Cancel</button>
+          <button type="button" className="danger" onClick={clearAllNotifications} disabled={clearBusy}>{clearBusy ? 'Deleting...' : 'Yes, Delete'}</button>
+        </div>
+      </div>
+    </div>}
     <div className="notifications">
       {notifications.map(n => {
         const side = extractSide(n.message) ?? signalSideById.get(extractSignalId(n.title));
@@ -5804,10 +5839,10 @@ function AutoTradePage({
 
   return <section className="auto-trade-page">
     <div className="premium-workspace-grid">
-      <aside className="execution-sidebar" aria-label="Execution workspace navigation">
+      <aside className="execution-sidebar" aria-label="Spot and futures workspace navigation">
         <div className="execution-sidebar-brand">
           <div>
-            <strong>Execution</strong>
+            <strong>Spot &amp; Futures</strong>
             <span>{portalView === 'admin' ? 'Admin console' : 'Trading workspace'}</span>
           </div>
         </div>
@@ -5821,11 +5856,11 @@ function AutoTradePage({
           <span>Workspace</span>
           <button type="button" className="execution-sidebar-main" onClick={() => onDashboard?.()}>
             <span className="execution-sidebar-icon" aria-hidden="true"><BarChart3 size={16} /></span>
-            <span className="execution-sidebar-copy"><strong>Research Lab</strong></span>
+            <span className="execution-sidebar-copy"><strong>Demo Trading</strong></span>
           </button>
           <button type="button" className="execution-sidebar-main active">
             <span className="execution-sidebar-icon" aria-hidden="true"><Gauge size={16} /></span>
-            <span className="execution-sidebar-copy"><strong>Execution</strong></span>
+            <span className="execution-sidebar-copy"><strong>Spot &amp; Futures</strong></span>
           </button>
         </div>
         <div className="execution-sidebar-section management-section">
@@ -5904,7 +5939,7 @@ function AutoTradePage({
 
       <div className="auto-trade-headbar execution-content-header">
         <div className="execution-content-title">
-          <span>Execution Console</span>
+          <span>Spot &amp; Futures Console</span>
           <h1>{`Ready for today, ${activeName}`}</h1>
         </div>
       </div>
@@ -7270,8 +7305,8 @@ function DashboardPage({
       <aside className="execution-sidebar" aria-label="Dashboard workspace navigation">
         <div className="execution-sidebar-brand">
           <div>
-            <strong>Research Lab</strong>
-            <span>Simulation console</span>
+            <strong>Demo Trading</strong>
+            <span>Paper trading console</span>
           </div>
         </div>
         <div className="execution-sidebar-section">
@@ -7284,15 +7319,15 @@ function DashboardPage({
           <span>Workspace</span>
           <button type="button" className="execution-sidebar-main active">
             <span className="execution-sidebar-icon" aria-hidden="true"><BarChart3 size={16} /></span>
-            <span className="execution-sidebar-copy"><strong>Research Lab</strong></span>
+            <span className="execution-sidebar-copy"><strong>Demo Trading</strong></span>
           </button>
           <button type="button" className="execution-sidebar-main" onClick={onExecution}>
             <span className="execution-sidebar-icon" aria-hidden="true"><Gauge size={16} /></span>
-            <span className="execution-sidebar-copy"><strong>Execution</strong></span>
+            <span className="execution-sidebar-copy"><strong>Spot &amp; Futures</strong></span>
           </button>
         </div>
         <div className="execution-sidebar-section management-section">
-          <span>Simulation</span>
+          <span>Demo Trading</span>
         </div>
         <div className={['ledger', 'compare', 'options', 'routing'].includes(dashboardWorkspaceTab) ? 'execution-sidebar-group active' : 'execution-sidebar-group'}>
           <button
@@ -7302,7 +7337,7 @@ function DashboardPage({
             aria-expanded={dashboardSidebarOpen.profiles}
           >
             <span className="execution-sidebar-icon" aria-hidden="true"><FlaskConical size={16} /></span>
-            <span className="execution-sidebar-copy"><strong>Simulation</strong></span>
+            <span className="execution-sidebar-copy"><strong>Demo Trading</strong></span>
             <span className="execution-sidebar-chevron" aria-hidden="true">{dashboardSidebarOpen.profiles ? <ChevronUp size={14} /> : <ChevronDown size={14} />}</span>
           </button>
           {dashboardSidebarOpen.profiles && <div className="execution-sidebar-subnav">
@@ -7362,7 +7397,7 @@ function DashboardPage({
         <SidebarAvatarCropper editor={avatarEditor} />
         <div id="dashboard-overview" className="auto-trade-headbar execution-content-header">
           <div className="execution-content-title">
-            <span>Research Lab</span>
+            <span>Demo Trading</span>
             <h1>{`Ready for today, ${activeName}`}</h1>
           </div>
         </div>
@@ -7435,7 +7470,7 @@ function SimulationProfiles({
   return <section id="simulation-profiles" className="dashboard-simulation-panel">
     <div className="execution-workspace-title">
       <div>
-        <span>Simulation</span>
+        <span>Demo Trading</span>
         <h2>Profile Options</h2>
       </div>
       <span className="nav-badge subtle">Demo gates</span>
@@ -7501,7 +7536,7 @@ function SimulationCompare({ signals, stats, tickers, futuresTickers }: { signal
     return { experiment, rows, pnl: summarizeTradeRowPnl(rows) };
   }), [futuresTickers, signals, strategyRiskMap, tickers]);
   return <section className="simulation-compare-panel">
-    <div className="section-title compact dashboard-section-title"><h2>Simulation Benchmark</h2></div>
+    <div className="section-title compact dashboard-section-title"><h2>Demo Trading Benchmark</h2></div>
     <div className="simulation-compare-grid">
       {experimentSummaries.map(({ experiment, rows, pnl }) => <article key={experiment.id} className="trade-extreme-card simulation-compare-card">
         <span>{experiment.name}</span>

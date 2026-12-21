@@ -9,7 +9,7 @@ import WebSocket, { WebSocketServer } from 'ws';
 import { clientWantsEvent, parseTopics, setClientTopics } from './ws-topics.js';
 
 type Risk = 'medium' | 'high';
-type Timeframe = '5m' | '10m' | '15m' | '1h' | '2h' | '4h' | '1d';
+type Timeframe = '1m' | '5m' | '10m' | '15m' | '1h' | '2h' | '4h' | '1d';
 type Side = 'LONG' | 'SHORT';
 type ExitMode = 'strategy-defined' | 'balanced' | 'quick' | 'extended';
 type LegacyExitMode = Exclude<ExitMode, 'strategy-defined'>;
@@ -470,6 +470,7 @@ const SAUDI_MARKET_REFRESH_MS = Math.max(60_000, Number(process.env.SAUDI_MARKET
 const SAUDI_MARKET_CLOSED_REFRESH_MS = Math.max(SAUDI_MARKET_REFRESH_MS, Number(process.env.SAUDI_MARKET_CLOSED_REFRESH_MS ?? 24 * 60 * 60_000));
 const SAUDI_COMPANY_CACHE_MS = Math.max(24 * 60 * 60_000, Number(process.env.SAUDI_COMPANY_CACHE_MS ?? 30 * 24 * 60 * 60_000));
 const SCAN_BATCH_SIZE: Record<Timeframe, number> = {
+  '1m': 48,
   '5m': 72,
   '10m': 60,
   '15m': 54,
@@ -479,6 +480,7 @@ const SCAN_BATCH_SIZE: Record<Timeframe, number> = {
   '1d': 20
 };
 const HOT_SCAN_SIZE: Record<Timeframe, number> = {
+  '1m': 16,
   '5m': 24,
   '10m': 20,
   '15m': 18,
@@ -494,6 +496,7 @@ const MIN_SCAN_QUOTE_VOLUME_USDT: Record<TradingVenue, number> = {
 const TICKER_SNAPSHOT_REFRESH_MS = 10_000;
 const SCAN_TICKER_STALE_MS = 90_000;
 const CANDLE_CACHE_TTL_MS: Record<Timeframe, number> = {
+  '1m': 8_000,
   '5m': 15_000,
   '10m': 18_000,
   '15m': 22_000,
@@ -1091,7 +1094,7 @@ let symbols: SymbolInfo[] = [];
 let tickers = new Map<string, PriceTicker>();
 let futuresSymbols: SymbolInfo[] = [];
 let futuresTickers = new Map<string, PriceTicker>();
-const SUPPORTED_TIMEFRAMES: Timeframe[] = ['5m', '10m', '15m', '1h', '2h', '4h', '1d'];
+const SUPPORTED_TIMEFRAMES: Timeframe[] = ['1m', '5m', '10m', '15m', '1h', '2h', '4h', '1d'];
 const DEFAULT_SELECTED_TIMEFRAMES: Timeframe[] = [...SUPPORTED_TIMEFRAMES];
 let selectedStrategies = new Set<string>();
 let selectedTimeframes = new Set<Timeframe>(DEFAULT_SELECTED_TIMEFRAMES);
@@ -1234,8 +1237,8 @@ const notifications: { id: number; time: number; title: string; message: string;
 const candleCache = new Map<string, { fetchedAt: number; candles: Candle[] }>();
 const ledgerSelectionQueue = new Set<number>();
 const scanCursors: Record<TradingVenue, Record<Timeframe, number>> = {
-  spot: { '5m': 0, '10m': 0, '15m': 0, '1h': 0, '2h': 0, '4h': 0, '1d': 0 },
-  futures: { '5m': 0, '10m': 0, '15m': 0, '1h': 0, '2h': 0, '4h': 0, '1d': 0 }
+  spot: { '1m': 0, '5m': 0, '10m': 0, '15m': 0, '1h': 0, '2h': 0, '4h': 0, '1d': 0 },
+  futures: { '1m': 0, '5m': 0, '10m': 0, '15m': 0, '1h': 0, '2h': 0, '4h': 0, '1d': 0 }
 };
 let telegramSubscribers: TelegramAccountSubscription[] = [];
 let telegramLastUpdateId = 0;
@@ -4734,6 +4737,7 @@ function averageRangePct(candles: Candle[], lookback = 20) {
 
 function getMinPlannedProfitPct(timeframe: Timeframe) {
   return ({
+    '1m': 0.3,
     '5m': 0.45,
     '10m': 0.65,
     '15m': 0.85,
@@ -4746,6 +4750,7 @@ function getMinPlannedProfitPct(timeframe: Timeframe) {
 
 function getMaxPlannedRiskPct(timeframe: Timeframe) {
   return ({
+    '1m': 0.45,
     '5m': 0.65,
     '10m': 0.85,
     '15m': 1.0,
@@ -4758,6 +4763,7 @@ function getMaxPlannedRiskPct(timeframe: Timeframe) {
 
 function getStrategyDefinedDurationMinutes(timeframe: Timeframe, setupType: TradeSetupType) {
   const base = ({
+    '1m': 12,
     '5m': 45,
     '10m': 75,
     '15m': 110,
@@ -4793,7 +4799,7 @@ function getIgnitionProfile(candles: Candle[], ticker: PriceTicker, market: Trad
   const closePos = closePosition(candles, 24);
   const minQuoteVolume = market === 'futures' ? ledgerSimulationSettings.futuresMinQuoteVolumeUsdt : ledgerSimulationSettings.spotMinQuoteVolumeUsdt;
   const enoughLiquidity = ticker.quoteVolume >= Math.max(500_000, minQuoteVolume);
-  const timeframeVolumeFloor = timeframe === '5m' || timeframe === '10m' ? 1.55 : timeframe === '15m' ? 1.45 : 1.35;
+  const timeframeVolumeFloor = timeframe === '1m' ? 1.6 : timeframe === '5m' || timeframe === '10m' ? 1.55 : timeframe === '15m' ? 1.45 : 1.35;
   const compressionBreakUp = compressionRatio <= 0.72 && last.close > localHigh && vol >= timeframeVolumeFloor && closePos >= 0.68;
   const compressionBreakDown = compressionRatio <= 0.72 && last.close < localLow && vol >= timeframeVolumeFloor && closePos <= 0.32;
   const reclaimUp = previous.close < vwap && last.close > vwap && vol >= 1.35 && last.close > last.open;
@@ -4836,9 +4842,10 @@ function buildPlannedDraft(input: {
 }) {
   const entry = input.ticker.price;
   const buffer = Math.max(atr(input.candles, 14) * 0.16, entry * 0.0015);
+  const minStopGap = input.timeframe === '1m' ? 0.002 : 0.005;
   const stopLoss = input.side === 'LONG'
-    ? Math.min(input.stopLevel - buffer, entry * 0.995)
-    : Math.max(input.stopLevel + buffer, entry * 1.005);
+    ? Math.min(input.stopLevel - buffer, entry * (1 - minStopGap))
+    : Math.max(input.stopLevel + buffer, entry * (1 + minStopGap));
   if (!Number.isFinite(stopLoss) || stopLoss <= 0) return null;
   const riskDistance = Math.abs(entry - stopLoss);
   const riskPct = (riskDistance / Math.max(entry, 0.00000001)) * 100;
@@ -4923,6 +4930,7 @@ function buildAdvancedExitPlan(strategyId: string, draft: SignalDraft, ticker: P
   const broaderHigh = recentSwingHigh(candles.slice(0, -1), 48);
   const broaderLow = recentSwingLow(candles.slice(0, -1), 48);
   const timeframeProfitFloorPct = ({
+    '1m': 0.35,
     '5m': 0.8,
     '10m': 1.0,
     '15m': 1.2,
@@ -4951,6 +4959,7 @@ function buildAdvancedExitPlan(strategyId: string, draft: SignalDraft, ticker: P
   const modeProfiles: Record<LegacyExitMode, { targetBands: Record<Timeframe, [number, number]>; riskBands: Record<Timeframe, [number, number]>; rrCap?: number; rrFloorBoost: number; timeBias: number }> = {
     quick: {
       targetBands: {
+        '1m': [0.60, 1.11],
         '5m': [1.0, 1.85],
         '10m': [1.15, 2.0],
         '15m': [1.25, 2.15],
@@ -4960,6 +4969,7 @@ function buildAdvancedExitPlan(strategyId: string, draft: SignalDraft, ticker: P
         '1d': [4.0, 6.2]
       },
       riskBands: {
+        '1m': [0.25, 0.49],
         '5m': [0.42, 0.82],
         '10m': [0.5, 0.92],
         '15m': [0.58, 1.02],
@@ -4974,6 +4984,7 @@ function buildAdvancedExitPlan(strategyId: string, draft: SignalDraft, ticker: P
     },
     balanced: {
       targetBands: {
+        '1m': [0.75, 2.04],
         '5m': [1.25, 3.4],
         '10m': [1.5, 4.8],
         '15m': [1.9, 6.4],
@@ -4983,6 +4994,7 @@ function buildAdvancedExitPlan(strategyId: string, draft: SignalDraft, ticker: P
         '1d': [7.0, 18.0]
       },
       riskBands: {
+        '1m': [0.30, 0.60],
         '5m': [0.5, 1.0],
         '10m': [0.62, 1.16],
         '15m': [0.72, 1.32],
@@ -4996,6 +5008,7 @@ function buildAdvancedExitPlan(strategyId: string, draft: SignalDraft, ticker: P
     },
     extended: {
       targetBands: {
+        '1m': [2.88, 5.10],
         '5m': [4.8, 8.5],
         '10m': [6.0, 11.5],
         '15m': [7.5, 15.0],
@@ -5005,6 +5018,7 @@ function buildAdvancedExitPlan(strategyId: string, draft: SignalDraft, ticker: P
         '1d': [22.0, 42.0]
       },
       riskBands: {
+        '1m': [0.49, 0.93],
         '5m': [0.82, 1.55],
         '10m': [0.98, 1.9],
         '15m': [1.12, 2.25],
@@ -5122,246 +5136,230 @@ function priceActionBias(candles: Candle[]) {
   return 0;
 }
 
+const SCALP_TIMEFRAMES: ReadonlySet<Timeframe> = new Set<Timeframe>(['1m', '5m']);
+
+function emaValues(candles: Candle[], period: number): number[] {
+  const k = 2 / (period + 1);
+  const values: number[] = [];
+  candles.forEach((candle, index) => {
+    values.push(index === 0 ? candle.close : candle.close * k + values[index - 1] * (1 - k));
+  });
+  return values;
+}
+
+function aggregateCandles(candles: Candle[], factor: number): Candle[] {
+  const out: Candle[] = [];
+  for (let start = candles.length % factor; start < candles.length; start += factor) {
+    const group = candles.slice(start, start + factor);
+    out.push({
+      openTime: group[0].openTime,
+      closeTime: group[group.length - 1].closeTime,
+      open: group[0].open,
+      close: group[group.length - 1].close,
+      high: Math.max(...group.map(candle => candle.high)),
+      low: Math.min(...group.map(candle => candle.low)),
+      volume: group.reduce((sum, candle) => sum + candle.volume, 0)
+    });
+  }
+  return out;
+}
+
+// Trend of a higher timeframe rebuilt from the same candles, so strategies only fire with the bigger trend.
+function higherTrendDirection(candles: Candle[], factor: number): -1 | 0 | 1 {
+  const aggregated = aggregateCandles(candles, factor);
+  if (aggregated.length < 15) return 0;
+  const fast = emaValues(aggregated, 5).at(-1) ?? 0;
+  const slow = emaValues(aggregated, 13).at(-1) ?? 0;
+  if (fast > slow * 1.0005) return 1;
+  if (fast < slow * 0.9995) return -1;
+  return 0;
+}
+
+function rsiValue(candles: Candle[], period: number): number {
+  if (candles.length <= period) return 50;
+  let gains = 0;
+  let losses = 0;
+  for (let i = candles.length - period; i < candles.length; i++) {
+    const change = candles[i].close - candles[i - 1].close;
+    if (change >= 0) gains += change;
+    else losses -= change;
+  }
+  if (losses === 0) return 100;
+  return 100 - 100 / (1 + gains / losses);
+}
+
 const strategies: Strategy[] = [
-  { id: 'pa-structure-breakout', name: 'PA Structure Breakout', risk: 'high', marketScope: 'all', description: 'Price action close beyond a recent range with invalidation behind the breakout candle.', evaluate: (c, t, market, timeframe) => {
-    const last = c.at(-1)!;
-    const prior = c.slice(0, -1);
-    const rangeHigh = recentSwingHigh(prior, 32);
-    const rangeLow = recentSwingLow(prior, 32);
-    const rangeHeight = Math.max(rangeHigh - rangeLow, last.close * 0.002);
-    const body = candleBodyRatio(last);
-    const rangeExpansion = candleRangePct(last) >= averageCandleRangePct(prior, 20) * 1.05;
-    if (last.close > rangeHigh && closeZone(last) >= 0.68 && body >= 0.42 && rangeExpansion) {
-      return buildPlannedDraft({
-        candles: c,
-        ticker: t,
-        timeframe,
-        side: 'LONG',
-        setupType: 'compression-breakout',
-        confidence: 86,
-        reason: 'Price closed above the recent range high with a strong upper-third close.',
-        stopLevel: Math.max(rangeHigh - rangeHeight * 0.28, last.low),
-        targetLevel: last.close + rangeHeight * 1.05,
-        setupScore: 86,
-        volumeScore: 84,
-        structureScore: 88,
-        stopLossReason: 'Invalid below the breakout candle low or failed range reclaim.',
-        takeProfitReason: 'Targeting the first measured move after the range break.',
-        invalidationReason: 'Breakout fails if price closes back inside the range.'
-      });
+  {
+    id: 'scalp-ema-pullback',
+    name: 'Scalp EMA Pullback',
+    risk: 'medium',
+    marketScope: 'all',
+    description: 'EMA 9 and 21 trend on 1m and 5m. Enters after a pullback into EMA 21 that closes back in trend with volume.',
+    evaluate: (c, t, market, timeframe) => {
+      if (!SCALP_TIMEFRAMES.has(timeframe) || c.length < 60) return null;
+      const ema9 = emaValues(c, 9);
+      const ema21 = emaValues(c, 21);
+      const i = c.length - 1;
+      const last = c[i];
+      const recent = c.slice(-4, -1);
+      const pullbackLow = Math.min(...recent.map(candle => candle.low));
+      const pullbackHigh = Math.max(...recent.map(candle => candle.high));
+      const vol = volumeRatio(c, 20);
+      const volumeScore = Math.round(clamp(70 + vol * 10, 0, 100));
+      const uptrend = ema9[i] > ema21[i] && ema21[i] > ema21[i - 5];
+      const downtrend = ema9[i] < ema21[i] && ema21[i] < ema21[i - 5];
+      const htfDirection = higherTrendDirection(c, timeframe === '1m' ? 5 : 3);
+      if (uptrend && htfDirection === 1 && pullbackLow <= ema21[i] * 1.002 && last.close > ema9[i] && last.close > last.open && closeZone(last) >= 0.7 && vol >= 1.2) {
+        const stopLevel = Math.min(pullbackLow, last.low);
+        const risk = t.price - stopLevel;
+        return buildPlannedDraft({
+          candles: c, ticker: t, timeframe, side: 'LONG', setupType: 'trend-pullback', confidence: 82,
+          reason: 'EMA 9 above EMA 21 with a pullback into EMA 21 and a strong reclaim close.',
+          stopLevel, targetLevel: t.price + risk * 2.2, setupScore: 84, volumeScore, structureScore: 82,
+          stopLossReason: 'Invalid below the pullback low.',
+          takeProfitReason: 'Targeting 2.2R from the reclaim candle.',
+          invalidationReason: 'Setup fails if price closes below EMA 21.'
+        });
+      }
+      if (market === 'futures' && downtrend && htfDirection === -1 && pullbackHigh >= ema21[i] * 0.998 && last.close < ema9[i] && last.close < last.open && closeZone(last) <= 0.3 && vol >= 1.2) {
+        const stopLevel = Math.max(pullbackHigh, last.high);
+        const risk = stopLevel - t.price;
+        return buildPlannedDraft({
+          candles: c, ticker: t, timeframe, side: 'SHORT', setupType: 'trend-pullback', confidence: 82,
+          reason: 'EMA 9 below EMA 21 with a pullback into EMA 21 and a strong rejection close.',
+          stopLevel, targetLevel: t.price - risk * 2.2, setupScore: 84, volumeScore, structureScore: 82,
+          stopLossReason: 'Invalid above the pullback high.',
+          takeProfitReason: 'Targeting 2.2R from the rejection candle.',
+          invalidationReason: 'Setup fails if price closes above EMA 21.'
+        });
+      }
+      return null;
     }
-    if (market === 'futures' && last.close < rangeLow && closeZone(last) <= 0.32 && body >= 0.42 && rangeExpansion) {
-      return buildPlannedDraft({
-        candles: c,
-        ticker: t,
-        timeframe,
-        side: 'SHORT',
-        setupType: 'compression-breakout',
-        confidence: 86,
-        reason: 'Price closed below the recent range low with a strong lower-third close.',
-        stopLevel: Math.min(rangeLow + rangeHeight * 0.28, last.high),
-        targetLevel: last.close - rangeHeight * 1.05,
-        setupScore: 86,
-        volumeScore: 84,
-        structureScore: 88,
-        stopLossReason: 'Invalid above the breakdown candle high or failed range rejection.',
-        takeProfitReason: 'Targeting the first measured move after the range break.',
-        invalidationReason: 'Breakdown fails if price closes back inside the range.'
-      });
+  },
+  {
+    id: 'scalp-vwap-reclaim',
+    name: 'Scalp VWAP Reclaim',
+    risk: 'medium',
+    marketScope: 'all',
+    description: 'Price crosses back through the rolling VWAP on 1m and 5m with a volume surge. Futures also trade the loss of VWAP.',
+    evaluate: (c, t, market, timeframe) => {
+      if (!SCALP_TIMEFRAMES.has(timeframe) || c.length < 60) return null;
+      const last = c[c.length - 1];
+      const prev = c[c.length - 2];
+      const vwap = rollingVwap(c, 48);
+      const htfDirection = higherTrendDirection(c, timeframe === '1m' ? 5 : 3);
+      const vol = volumeRatio(c, 20);
+      const volumeScore = Math.round(clamp(70 + vol * 10, 0, 100));
+      if (htfDirection === 1 && prev.close < vwap && last.close > vwap && vol >= 1.4 && last.close > last.open && closeZone(last) >= 0.65) {
+        const stopLevel = Math.min(last.low, prev.low);
+        const risk = t.price - stopLevel;
+        return buildPlannedDraft({
+          candles: c, ticker: t, timeframe, side: 'LONG', setupType: 'vwap-reclaim', confidence: 81,
+          reason: 'Price reclaimed the rolling VWAP with a volume surge and a strong close.',
+          stopLevel, targetLevel: t.price + risk * 2, setupScore: 83, volumeScore, structureScore: 80,
+          stopLossReason: 'Invalid below the reclaim candle low.',
+          takeProfitReason: 'Targeting 2R from the reclaim.',
+          invalidationReason: 'Setup fails if price closes back below VWAP.'
+        });
+      }
+      if (market === 'futures' && htfDirection === -1 && prev.close > vwap && last.close < vwap && vol >= 1.4 && last.close < last.open && closeZone(last) <= 0.35) {
+        const stopLevel = Math.max(last.high, prev.high);
+        const risk = stopLevel - t.price;
+        return buildPlannedDraft({
+          candles: c, ticker: t, timeframe, side: 'SHORT', setupType: 'vwap-reclaim', confidence: 81,
+          reason: 'Price lost the rolling VWAP with a volume surge and a weak close.',
+          stopLevel, targetLevel: t.price - risk * 2, setupScore: 83, volumeScore, structureScore: 80,
+          stopLossReason: 'Invalid above the rejection candle high.',
+          takeProfitReason: 'Targeting 2R from the loss of VWAP.',
+          invalidationReason: 'Setup fails if price closes back above VWAP.'
+        });
+      }
+      return null;
     }
-    return null;
-  }},
-  { id: 'pa-breakout-retest', name: 'PA Breakout Retest', risk: 'medium', marketScope: 'all', description: 'Break of structure, retest of the broken level, then continuation confirmation.', evaluate: (c, t, market, timeframe) => {
-    const breakout = c.at(-3);
-    const retest = c.at(-2);
-    const last = c.at(-1)!;
-    if (!breakout || !retest) return null;
-    const base = c.slice(0, -3);
-    const rangeHigh = recentSwingHigh(base, 28);
-    const rangeLow = recentSwingLow(base, 28);
-    const rangeHeight = Math.max(rangeHigh - rangeLow, last.close * 0.002);
-    if (breakout.close > rangeHigh && retest.low <= rangeHigh && retest.close >= rangeHigh && last.close > retest.high && closeZone(last) >= 0.62) {
-      return buildPlannedDraft({
-        candles: c,
-        ticker: t,
-        timeframe,
-        side: 'LONG',
-        setupType: 'trend-pullback',
-        confidence: 88,
-        reason: 'Breakout held its retest and price confirmed continuation above the retest high.',
-        stopLevel: Math.min(retest.low, rangeHigh),
-        targetLevel: last.close + rangeHeight,
-        setupScore: 88,
-        volumeScore: 82,
-        structureScore: 90,
-        stopLossReason: 'Invalid below the retested breakout level.',
-        takeProfitReason: 'Targeting the continuation leg after a successful retest.',
-        invalidationReason: 'Retest fails if price closes back below the broken level.'
-      });
+  },
+  {
+    id: 'scalp-volume-breakout',
+    name: 'Scalp Volume Breakout',
+    risk: 'high',
+    marketScope: 'all',
+    description: 'Close beyond the 20-candle range on 1m and 5m with at least double average volume and a strong body.',
+    evaluate: (c, t, market, timeframe) => {
+      if (!SCALP_TIMEFRAMES.has(timeframe) || c.length < 60) return null;
+      const last = c[c.length - 1];
+      const window = c.slice(-21, -1);
+      const rangeHigh = Math.max(...window.map(candle => candle.high));
+      const rangeLow = Math.min(...window.map(candle => candle.low));
+      const rangeSize = Math.max(rangeHigh - rangeLow, t.price * 0.002);
+      const vol = volumeRatio(c, 20);
+      const body = candleBodyRatio(last);
+      const volumeScore = Math.round(clamp(75 + vol * 5, 0, 100));
+      const htfDirection = higherTrendDirection(c, timeframe === '1m' ? 5 : 3);
+      if (htfDirection === 1 && last.close > rangeHigh && vol >= 2 && body >= 0.55 && closeZone(last) >= 0.72) {
+        return buildPlannedDraft({
+          candles: c, ticker: t, timeframe, side: 'LONG', setupType: 'compression-breakout', confidence: 80,
+          reason: 'Range breakout close with at least double average volume and a strong body.',
+          stopLevel: Math.min(last.low, rangeHigh - rangeSize * 0.1), targetLevel: t.price + rangeSize * 0.7,
+          setupScore: 84, volumeScore, structureScore: 84,
+          stopLossReason: 'Invalid back inside the broken range.',
+          takeProfitReason: 'Targeting a measured move of the range.',
+          invalidationReason: 'Breakout fails if price closes back inside the range.'
+        });
+      }
+      if (market === 'futures' && htfDirection === -1 && last.close < rangeLow && vol >= 2 && body >= 0.55 && closeZone(last) <= 0.28) {
+        return buildPlannedDraft({
+          candles: c, ticker: t, timeframe, side: 'SHORT', setupType: 'compression-breakout', confidence: 80,
+          reason: 'Range breakdown close with at least double average volume and a strong body.',
+          stopLevel: Math.max(last.high, rangeLow + rangeSize * 0.1), targetLevel: t.price - rangeSize * 0.7,
+          setupScore: 84, volumeScore, structureScore: 84,
+          stopLossReason: 'Invalid back inside the broken range.',
+          takeProfitReason: 'Targeting a measured move of the range.',
+          invalidationReason: 'Breakdown fails if price closes back inside the range.'
+        });
+      }
+      return null;
     }
-    if (market === 'futures' && breakout.close < rangeLow && retest.high >= rangeLow && retest.close <= rangeLow && last.close < retest.low && closeZone(last) <= 0.38) {
-      return buildPlannedDraft({
-        candles: c,
-        ticker: t,
-        timeframe,
-        side: 'SHORT',
-        setupType: 'trend-pullback',
-        confidence: 88,
-        reason: 'Breakdown held its retest and price confirmed continuation below the retest low.',
-        stopLevel: Math.max(retest.high, rangeLow),
-        targetLevel: last.close - rangeHeight,
-        setupScore: 88,
-        volumeScore: 82,
-        structureScore: 90,
-        stopLossReason: 'Invalid above the retested breakdown level.',
-        takeProfitReason: 'Targeting the continuation leg after a successful retest.',
-        invalidationReason: 'Retest fails if price closes back above the broken level.'
-      });
+  },
+  {
+    id: 'scalp-liquidity-rsi-snapback',
+    name: 'Scalp RSI Snapback',
+    risk: 'medium',
+    marketScope: 'all',
+    description: 'RSI(7) recovers from an extreme (below 22 or above 78) on 1m and 5m with a confirming candle.',
+    evaluate: (c, t, market, timeframe) => {
+      if (!SCALP_TIMEFRAMES.has(timeframe) || c.length < 60) return null;
+      const last = c[c.length - 1];
+      const prev = c[c.length - 2];
+      const rsiBefore = rsiValue(c.slice(0, -1), 7);
+      const rsiNow = rsiValue(c, 7);
+      const vol = volumeRatio(c, 20);
+      const volumeScore = Math.round(clamp(70 + vol * 10, 0, 100));
+      if (rsiBefore <= 22 && rsiNow > 30 && last.close > last.open && closeZone(last) >= 0.6 && vol >= 1.1) {
+        const stopLevel = Math.min(last.low, prev.low);
+        const risk = t.price - stopLevel;
+        return buildPlannedDraft({
+          candles: c, ticker: t, timeframe, side: 'LONG', setupType: 'liquidity-sweep-reversal', confidence: 79,
+          reason: 'RSI(7) recovered from oversold and the candle closed green near its high.',
+          stopLevel, targetLevel: t.price + risk * 2, setupScore: 81, volumeScore, structureScore: 78,
+          stopLossReason: 'Invalid below the oversold low.',
+          takeProfitReason: 'Targeting 2R from the snapback.',
+          invalidationReason: 'Setup fails if RSI turns back below 22.'
+        });
+      }
+      if (market === 'futures' && rsiBefore >= 78 && rsiNow < 70 && last.close < last.open && closeZone(last) <= 0.4 && vol >= 1.1) {
+        const stopLevel = Math.max(last.high, prev.high);
+        const risk = stopLevel - t.price;
+        return buildPlannedDraft({
+          candles: c, ticker: t, timeframe, side: 'SHORT', setupType: 'liquidity-sweep-reversal', confidence: 79,
+          reason: 'RSI(7) fell back from overbought and the candle closed red near its low.',
+          stopLevel, targetLevel: t.price - risk * 2, setupScore: 81, volumeScore, structureScore: 78,
+          stopLossReason: 'Invalid above the overbought high.',
+          takeProfitReason: 'Targeting 2R from the snapback.',
+          invalidationReason: 'Setup fails if RSI turns back above 78.'
+        });
+      }
+      return null;
     }
-    return null;
-  }},
-  { id: 'pa-liquidity-sweep', name: 'PA Liquidity Sweep', risk: 'high', marketScope: 'all', description: 'Sweep of a local high or low followed by a reclaim/rejection close.', evaluate: (c, t, market, timeframe) => {
-    const last = c.at(-1)!;
-    const localHigh = recentSwingHigh(c.slice(0, -1), 28);
-    const localLow = recentSwingLow(c.slice(0, -1), 28);
-    const body = candleBodyRatio(last);
-    const mid = (localHigh + localLow) / 2;
-    if (last.low < localLow && last.close > localLow && last.close > last.open && lowerWickRatio(last) >= 0.25 && body >= 0.34) {
-      return buildPlannedDraft({
-        candles: c,
-        ticker: t,
-        timeframe,
-        side: 'LONG',
-        setupType: 'liquidity-sweep-reversal',
-        confidence: 87,
-        reason: 'Sell-side liquidity was swept and price reclaimed the range low.',
-        stopLevel: last.low,
-        targetLevel: Math.max(localHigh, mid + (mid - last.low)),
-        setupScore: 87,
-        volumeScore: 84,
-        structureScore: 89,
-        stopLossReason: 'Invalid below the swept wick low.',
-        takeProfitReason: 'Targeting the opposite side of the local range.',
-        invalidationReason: 'Sweep fails if the swept low is lost again.'
-      });
-    }
-    if (market === 'futures' && last.high > localHigh && last.close < localHigh && last.close < last.open && upperWickRatio(last) >= 0.25 && body >= 0.34) {
-      return buildPlannedDraft({
-        candles: c,
-        ticker: t,
-        timeframe,
-        side: 'SHORT',
-        setupType: 'liquidity-sweep-reversal',
-        confidence: 87,
-        reason: 'Buy-side liquidity was swept and price rejected the range high.',
-        stopLevel: last.high,
-        targetLevel: Math.min(localLow, mid - (last.high - mid)),
-        setupScore: 87,
-        volumeScore: 84,
-        structureScore: 89,
-        stopLossReason: 'Invalid above the swept wick high.',
-        takeProfitReason: 'Targeting the opposite side of the local range.',
-        invalidationReason: 'Sweep fails if the swept high is reclaimed.'
-      });
-    }
-    return null;
-  }},
-  { id: 'pa-inside-bar-release', name: 'PA Inside Bar Release', risk: 'medium', marketScope: 'all', description: 'Inside-bar compression that releases through the mother candle high or low.', evaluate: (c, t, market, timeframe) => {
-    const mother = c.at(-3);
-    const inside = c.at(-2);
-    const last = c.at(-1)!;
-    if (!mother || !inside) return null;
-    const isInside = inside.high < mother.high && inside.low > mother.low;
-    if (!isInside) return null;
-    const motherRange = Math.max(mother.high - mother.low, last.close * 0.002);
-    if (last.close > mother.high && closeZone(last) >= 0.66 && candleBodyRatio(last) >= 0.38) {
-      return buildPlannedDraft({
-        candles: c,
-        ticker: t,
-        timeframe,
-        side: 'LONG',
-        setupType: 'compression-breakout',
-        confidence: 84,
-        reason: 'Inside-bar compression released above the mother candle high.',
-        stopLevel: Math.min(inside.low, mother.low),
-        targetLevel: last.close + motherRange * 1.15,
-        setupScore: 84,
-        volumeScore: 80,
-        structureScore: 86,
-        stopLossReason: 'Invalid below the inside-bar structure low.',
-        takeProfitReason: 'Targeting the first release leg from inside-bar compression.',
-        invalidationReason: 'Release fails if price closes back inside the mother candle.'
-      });
-    }
-    if (market === 'futures' && last.close < mother.low && closeZone(last) <= 0.34 && candleBodyRatio(last) >= 0.38) {
-      return buildPlannedDraft({
-        candles: c,
-        ticker: t,
-        timeframe,
-        side: 'SHORT',
-        setupType: 'compression-breakout',
-        confidence: 84,
-        reason: 'Inside-bar compression released below the mother candle low.',
-        stopLevel: Math.max(inside.high, mother.high),
-        targetLevel: last.close - motherRange * 1.15,
-        setupScore: 84,
-        volumeScore: 80,
-        structureScore: 86,
-        stopLossReason: 'Invalid above the inside-bar structure high.',
-        takeProfitReason: 'Targeting the first release leg from inside-bar compression.',
-        invalidationReason: 'Release fails if price closes back inside the mother candle.'
-      });
-    }
-    return null;
-  }},
-  { id: 'pa-continuation-shift', name: 'PA Continuation Shift', risk: 'medium', marketScope: 'all', description: 'Fresh candle-to-candle shift in the direction of recent higher highs/lows or lower highs/lows.', evaluate: (c, t, market, timeframe) => {
-    const last = c.at(-1)!;
-    const prev = c.at(-2);
-    if (!prev) return null;
-    const bias = priceActionBias(c.slice(0, -1));
-    const localHigh = recentSwingHigh(c.slice(0, -1), 14);
-    const localLow = recentSwingLow(c.slice(0, -1), 14);
-    const rangeHeight = Math.max(localHigh - localLow, last.close * 0.002);
-    if (bias === 1 && last.close > prev.high && last.low > localLow && closeZone(last) >= 0.62 && candleBodyRatio(last) >= 0.36) {
-      return buildPlannedDraft({
-        candles: c,
-        ticker: t,
-        timeframe,
-        side: 'LONG',
-        setupType: 'momentum-ignition',
-        confidence: 85,
-        reason: 'Recent structure is making higher highs/lows and the latest candle shifted upward.',
-        stopLevel: Math.min(prev.low, localLow),
-        targetLevel: last.close + rangeHeight * 0.9,
-        setupScore: 85,
-        volumeScore: 80,
-        structureScore: 88,
-        stopLossReason: 'Invalid below the latest higher low.',
-        takeProfitReason: 'Targeting the next continuation push in the active structure.',
-        invalidationReason: 'Continuation fails if the latest higher low breaks.'
-      });
-    }
-    if (market === 'futures' && bias === -1 && last.close < prev.low && last.high < localHigh && closeZone(last) <= 0.38 && candleBodyRatio(last) >= 0.36) {
-      return buildPlannedDraft({
-        candles: c,
-        ticker: t,
-        timeframe,
-        side: 'SHORT',
-        setupType: 'momentum-ignition',
-        confidence: 85,
-        reason: 'Recent structure is making lower highs/lows and the latest candle shifted downward.',
-        stopLevel: Math.max(prev.high, localHigh),
-        targetLevel: last.close - rangeHeight * 0.9,
-        setupScore: 85,
-        volumeScore: 80,
-        structureScore: 88,
-        stopLossReason: 'Invalid above the latest lower high.',
-        takeProfitReason: 'Targeting the next continuation push in the active structure.',
-        invalidationReason: 'Continuation fails if the latest lower high breaks.'
-      });
-    }
-    return null;
-  }}
+  }
 ];
 
 function broadcast(type: string, payload: unknown) {
@@ -7020,6 +7018,7 @@ function buildSignal(strategy: Strategy, draft: SignalDraft, ticker: PriceTicker
 }
 
 function higherTimeframeFor(timeframe: Timeframe): Timeframe | null {
+  if (timeframe === '1m') return '5m';
   if (timeframe === '5m' || timeframe === '10m') return '15m';
   if (timeframe === '15m') return '1h';
   if (timeframe === '1h') return '4h';
@@ -7054,6 +7053,7 @@ function regimeAllowsSide(regime: MarketRegime, side: Side) {
 }
 
 function qualityContextTimeframes(timeframe: Timeframe): Timeframe[] {
+  if (timeframe === '1m') return ['5m', '15m'];
   if (timeframe === '5m' || timeframe === '10m') return ['15m', '1h'];
   if (timeframe === '15m') return ['1h', '4h'];
   if (timeframe === '1h' || timeframe === '2h') return ['4h'];
@@ -7063,6 +7063,7 @@ function qualityContextTimeframes(timeframe: Timeframe): Timeframe[] {
 
 function entryExtensionLimitPct(timeframe: Timeframe, family: StrategyFamily) {
   const base = ({
+    '1m': 0.35,
     '5m': 0.8,
     '10m': 1.0,
     '15m': 1.2,
@@ -8605,6 +8606,12 @@ app.get('/api/execution-signals', (_req, res) => {
   res.json({ signals: executionSignals });
 });
 app.get('/api/notifications', (_req, res) => res.json({ notifications }));
+app.post('/api/notifications/clear', requireAdmin, (_req, res) => {
+  notifications.splice(0);
+  saveState();
+  broadcast('notificationsCleared', {});
+  res.json({ ok: true });
+});
 app.get('/api/dashboard', (_req, res) => res.json(getDashboardPayload()));
 app.get('/api/home-intel', async (_req, res) => {
   try {

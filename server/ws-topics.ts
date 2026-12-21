@@ -16,7 +16,8 @@ const EVENT_TOPIC: Record<string, WsTopic> = {
   signalClosed: 'signals',
   executionSignal: 'signals',
   executionSignalClosed: 'signals',
-  notification: 'notifications'
+  notification: 'notifications',
+  notificationsCleared: 'notifications'
 };
 
 const clientTopics = new WeakMap<object, Set<WsTopic>>();
