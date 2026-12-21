@@ -6,6 +6,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import sharp from 'sharp';
 import WebSocket, { WebSocketServer } from 'ws';
+import { clientWantsEvent, parseTopics, setClientTopics } from './ws-topics.js';
 
 type Risk = 'medium' | 'high';
 type Timeframe = '5m' | '10m' | '15m' | '1h' | '2h' | '4h' | '1d';
@@ -5365,7 +5366,9 @@ const strategies: Strategy[] = [
 
 function broadcast(type: string, payload: unknown) {
   const data = JSON.stringify({ type, payload });
-  wss.clients.forEach(client => client.readyState === WebSocket.OPEN && client.send(data));
+  wss.clients.forEach(client => {
+    if (client.readyState === WebSocket.OPEN && clientWantsEvent(client, type)) client.send(data);
+  });
 }
 
 function isValidPriceWatchSymbol(symbol: string) {
@@ -5390,11 +5393,20 @@ function pruneClientPriceWatch() {
   }
 }
 
-wss.on('connection', client => {
+wss.on('connection', (client, req) => {
   if (client.readyState !== WebSocket.OPEN) return;
+  const query = new URL(req.url ?? '/', 'http://localhost').searchParams;
+  if (query.has('topics')) setClientTopics(client, parseTopics(query.get('topics')));
   client.on('message', raw => {
     try {
-      const message = JSON.parse(raw.toString()) as { type?: string; payload?: { spotSymbols?: unknown; futuresSymbols?: unknown } };
+      const message = JSON.parse(raw.toString()) as {
+        type?: string;
+        payload?: { spotSymbols?: unknown; futuresSymbols?: unknown; topics?: unknown };
+      };
+      if (message.type === 'subscribe') {
+        setClientTopics(client, parseTopics(message.payload?.topics));
+        return;
+      }
       if (message.type !== 'watchPrices') return;
       rememberClientPriceWatch(message.payload?.spotSymbols, 'spot');
       rememberClientPriceWatch(message.payload?.futuresSymbols, 'futures');
@@ -5402,15 +5414,19 @@ wss.on('connection', client => {
       // Ignore malformed client messages.
     }
   });
-  client.send(JSON.stringify({
-    type: 'prices',
-    payload: {
-      ...buildPricesBroadcastPayload(),
-      spotUpdates: [...tickers.values()],
-      futuresUpdates: [...futuresTickers.values()]
-    }
-  }));
-  client.send(JSON.stringify({ type: 'dashboard', payload: getDashboardPayload() }));
+  if (clientWantsEvent(client, 'prices')) {
+    client.send(JSON.stringify({
+      type: 'prices',
+      payload: {
+        ...buildPricesBroadcastPayload(),
+        spotUpdates: [...tickers.values()],
+        futuresUpdates: [...futuresTickers.values()]
+      }
+    }));
+  }
+  if (clientWantsEvent(client, 'dashboard')) {
+    client.send(JSON.stringify({ type: 'dashboard', payload: getDashboardPayload() }));
+  }
 });
 
 async function notify(title: string, message: string, level: 'info' | 'win' | 'loss' = 'info') {

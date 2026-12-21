@@ -1941,7 +1941,7 @@ function BinanceLiveChart({
       }));
     };
     const connect = () => {
-      socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/stream`);
+      socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/stream?topics=prices`);
       socket.onopen = sendChartWatch;
       socket.onmessage = event => {
         try {
