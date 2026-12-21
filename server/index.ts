@@ -1893,13 +1893,16 @@ function buildHomeTickerLeaders(source: Map<string, PriceTicker>) {
 }
 
 function buildPricesBroadcastPayload() {
+  // Leaders are sorted over every listed pair, so compute each market once per frame.
+  const spotLeaders = buildHomeTickerLeaders(tickers);
+  const futuresLeaders = buildHomeTickerLeaders(futuresTickers);
   return {
     spotTop: getFeaturedTickers(tickers),
     futuresTop: getFeaturedTickers(futuresTickers),
-    spotGainers: buildHomeTickerLeaders(tickers).gainers,
-    spotLosers: buildHomeTickerLeaders(tickers).losers,
-    futuresGainers: buildHomeTickerLeaders(futuresTickers).gainers,
-    futuresLosers: buildHomeTickerLeaders(futuresTickers).losers,
+    spotGainers: spotLeaders.gainers,
+    spotLosers: spotLeaders.losers,
+    futuresGainers: futuresLeaders.gainers,
+    futuresLosers: futuresLeaders.losers,
     spotTotal: tickers.size,
     futuresTotal: futuresTickers.size,
     updatedAt: Date.now()
@@ -7783,6 +7786,9 @@ function applyMarketTickerUpdate(market: TradingVenue, ticker: PriceTicker) {
   source.set(ticker.symbol, ticker);
 }
 
+// One price frame per second: enough for live display, and keeps the single Node thread from saturating.
+const PRICE_FRAME_MS = 1000;
+
 function queueLivePriceBroadcast(market: TradingVenue, ticker: PriceTicker) {
   const queue = market === 'futures' ? queuedFuturesPriceUpdates : queuedSpotPriceUpdates;
   queue.set(ticker.symbol, ticker);
@@ -7800,7 +7806,7 @@ function queueLivePriceBroadcast(market: TradingVenue, ticker: PriceTicker) {
       futuresUpdates
     });
     syncLiveTradeStreams();
-  }, 50);
+  }, PRICE_FRAME_MS);
 }
 
 function applyLiveTradePrice(market: TradingVenue, symbol: string, price: number, eventTime: number) {
