@@ -440,7 +440,8 @@ const BINANCE_FUTURES_REST = process.env.BINANCE_FUTURES_REST ?? 'https://fapi.b
 // The mini-ticker array is used because the full !ticker@arr array delivered no frames in testing.
 const BINANCE_WS_BASE = process.env.BINANCE_WS_BASE ?? 'wss://data-stream.binance.vision';
 const BINANCE_WS = `${BINANCE_WS_BASE}/ws/!miniTicker@arr`;
-const BINANCE_FUTURES_WS = `${process.env.BINANCE_FUTURES_WS_BASE ?? 'wss://fstream.binance.com'}/ws/!miniTicker@arr`;
+// Futures prices are subscribed per symbol: Binance's all-market array stream (!miniTicker@arr) delivers nothing on fstream.
+const BINANCE_FUTURES_WS_BASE_URL = process.env.BINANCE_FUTURES_WS_BASE ?? 'wss://fstream.binance.com';
 const BINANCE_SPOT_TRADE_WS = 'wss://stream.binance.com:9443/stream?streams=';
 const BINANCE_FUTURES_TRADE_WS = 'wss://fstream.binance.com/stream?streams=';
 const SAHMK_API_BASE = (process.env.SAHMK_API_BASE ?? 'https://app.sahmk.sa/api/v1').replace(/\/+$/, '');
@@ -7953,22 +7954,49 @@ function connectBinance() {
   });
 }
 
+// Per-symbol futures rows are collected and published once per second, so the browser gets a steady batch
+// instead of hundreds of messages per second.
+const pendingFuturesRows = new Map<string, MiniTickerRow>();
+let futuresFlushTimer: NodeJS.Timeout | null = null;
+const FUTURES_SUBSCRIBE_CHUNK = 150;
+
+function flushFuturesRows() {
+  if (pendingFuturesRows.size === 0) return;
+  const updates: PriceTicker[] = [];
+  for (const row of pendingFuturesRows.values()) {
+    const ticker = miniTickerToTicker(row);
+    applyMarketTickerUpdate('futures', ticker);
+    updates.push(futuresTickers.get(row.s) ?? ticker);
+  }
+  pendingFuturesRows.clear();
+  broadcast('prices', { ...buildPricesBroadcastPayload(), futuresUpdates: updates });
+  updateOpenSignals();
+}
+
+function futuresStreamSymbols(): string[] {
+  const source = marketCatalog.futures.length > 0 ? marketCatalog.futures : futuresSymbols;
+  return [...new Set(source.map(entry => entry.symbol))];
+}
+
 function connectBinanceFutures() {
   futuresWs?.terminate();
-  const socket = new WebSocket(BINANCE_FUTURES_WS);
+  const socket = new WebSocket(`${BINANCE_FUTURES_WS_BASE_URL}/ws`);
   futuresWs = socket;
   lastFuturesWsMessageAt = Date.now();
+  if (!futuresFlushTimer) futuresFlushTimer = setInterval(flushFuturesRows, 1000);
+  socket.on('open', () => {
+    const streams = futuresStreamSymbols().map(symbol => `${symbol.toLowerCase()}@miniTicker`);
+    let id = 1;
+    for (let i = 0; i < streams.length; i += FUTURES_SUBSCRIBE_CHUNK) {
+      socket.send(JSON.stringify({ method: 'SUBSCRIBE', params: streams.slice(i, i + FUTURES_SUBSCRIBE_CHUNK), id: id++ }));
+    }
+    console.log(`[binance-ws] futures subscribed to ${streams.length} symbols`);
+  });
   socket.on('message', raw => {
     lastFuturesWsMessageAt = Date.now();
-    const rows = JSON.parse(raw.toString()) as MiniTickerRow[];
-    const updates: PriceTicker[] = [];
-    for (const row of rows) {
-      const ticker = miniTickerToTicker(row);
-      applyMarketTickerUpdate('futures', ticker);
-      updates.push(futuresTickers.get(row.s) ?? ticker);
-    }
-    broadcast('prices', { ...buildPricesBroadcastPayload(), futuresUpdates: updates });
-    updateOpenSignals();
+    const message = JSON.parse(raw.toString()) as Partial<MiniTickerRow> & { result?: unknown };
+    if (typeof message.s !== 'string' || typeof message.c !== 'string') return; // subscription acks and other frames
+    pendingFuturesRows.set(message.s, message as MiniTickerRow);
   });
   socket.on('close', code => {
     console.warn(`[binance-ws] futures ticker stream closed (code ${code}), reconnecting`);
