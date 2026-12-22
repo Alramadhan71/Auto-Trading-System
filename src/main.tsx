@@ -1637,7 +1637,7 @@ function NotificationsPanel({
     <div className="section-title"><h2>Notifications</h2><p>Trade entries and exits.</p></div>
     <button type="button" className="danger-action-button notifications-clear-button" disabled={visibleNotifications.length === 0} onClick={() => setConfirmClearOpen(true)}>Delete all</button>
     {clearError && <p className="notifications-clear-error" role="alert">{clearError}</p>}
-    {confirmClearOpen && createPortal(<div className="theme-overlay" role="dialog" aria-modal="true">
+    {confirmClearOpen && createPortal(<div className="confirm-overlay" role="dialog" aria-modal="true">
       <div className="theme-modal confirm-modal">
         <header>
           <div>
@@ -3693,7 +3693,7 @@ function SidebarAvatarCropper({ editor }: { editor: ReturnType<typeof useSidebar
   </div>;
 }
 
-type BacktestSummaryView = { trades: number; netPnlUsdt: number; returnPct: number };
+type BacktestSummaryView = { trades: number; netPnlUsdt: number; returnPct: number; avgBars: number };
 type BacktestTradeView = { exitTime: number; side: 'LONG' | 'SHORT'; entry: number; exit: number; exitReason: string; netPct: number; bars: number };
 type BacktestResultView = { strategyId: string; strategyName: string; full: BacktestSummaryView; trades: BacktestTradeView[] };
 type BacktestJobResult = { mode: 'single' | 'compare'; market: string; timeframe: string; days: number; feePct: number; slippagePct: number; stepMs: number; results: BacktestResultView[] };
@@ -3753,12 +3753,13 @@ function BacktestSingleResult({ result, job }: { result: BacktestResultView; job
   </div>;
 }
 
-function BacktestCompareTable({ results }: { results: BacktestResultView[] }) {
+function BacktestCompareTable({ results, stepMs }: { results: BacktestResultView[]; stepMs: number }) {
   return <table className="backtest-table backtest-compare">
-    <thead><tr><th>Strategy</th><th>Trades</th><th>Net result (from 100 USDT)</th></tr></thead>
+    <thead><tr><th>Strategy</th><th>Trades</th><th>Avg duration</th><th>Net (from 100 USDT)</th></tr></thead>
     <tbody>{results.map(row => <tr key={row.strategyId}>
       <td>{row.strategyName}</td>
       <td>{row.full.trades}</td>
+      <td>{row.full.trades ? backtestDuration(row.full.avgBars * stepMs) : '-'}</td>
       <td className={row.full.netPnlUsdt >= 0 ? 'good' : 'bad'}>{`${backtestUsd(row.full.netPnlUsdt)} · ${backtestPct(row.full.returnPct)}`}</td>
     </tr>)}</tbody>
   </table>;
@@ -3880,7 +3881,7 @@ function BacktestPanel() {
     {isRunning && job && <div className="backtest-progress"><div style={{ width: `${job.progress}%` }} /><span>{`${job.message} · ${job.progress}%`}</span></div>}
     {job?.status === 'error' && <p className="notifications-clear-error" role="alert">{job.error}</p>}
     {single && <BacktestSingleResult result={single.results[0]} job={single} />}
-    {compare && <BacktestCompareTable results={compare} />}
+    {compare && job?.result && <BacktestCompareTable results={compare} stepMs={job.result.stepMs} />}
   </section>;
 }
 
@@ -6099,13 +6100,13 @@ function AutoTradePage({
         </div>
         <div className="execution-sidebar-section">
           <span>Workspace</span>
-          <button type="button" className="execution-sidebar-main" onClick={() => onDashboard?.()}>
-            <span className="execution-sidebar-icon" aria-hidden="true"><BarChart3 size={16} /></span>
-            <span className="execution-sidebar-copy"><strong>Demo Trading</strong></span>
-          </button>
           <button type="button" className="execution-sidebar-main active">
             <span className="execution-sidebar-icon" aria-hidden="true"><Gauge size={16} /></span>
             <span className="execution-sidebar-copy"><strong>Spot &amp; Futures</strong></span>
+          </button>
+          <button type="button" className="execution-sidebar-main" onClick={() => onDashboard?.()}>
+            <span className="execution-sidebar-icon" aria-hidden="true"><BarChart3 size={16} /></span>
+            <span className="execution-sidebar-copy"><strong>Demo Trading</strong></span>
           </button>
         </div>
         <div className="execution-sidebar-section management-section">
@@ -7578,13 +7579,13 @@ function DashboardPage({
         </div>
         <div className="execution-sidebar-section">
           <span>Workspace</span>
-          <button type="button" className="execution-sidebar-main active">
-            <span className="execution-sidebar-icon" aria-hidden="true"><BarChart3 size={16} /></span>
-            <span className="execution-sidebar-copy"><strong>Demo Trading</strong></span>
-          </button>
           <button type="button" className="execution-sidebar-main" onClick={onExecution}>
             <span className="execution-sidebar-icon" aria-hidden="true"><Gauge size={16} /></span>
             <span className="execution-sidebar-copy"><strong>Spot &amp; Futures</strong></span>
+          </button>
+          <button type="button" className="execution-sidebar-main active">
+            <span className="execution-sidebar-icon" aria-hidden="true"><BarChart3 size={16} /></span>
+            <span className="execution-sidebar-copy"><strong>Demo Trading</strong></span>
           </button>
         </div>
         <div className="execution-sidebar-section management-section">

@@ -24231,6 +24231,9 @@ body,
 .feed-delay-badge.none { color: #ef4444 !important; background: rgba(239, 68, 68, .12) !important; }
 .feed-status-row .feed-delay-badge { font-size: 12px; font-weight: 800; }
 
+/* Confirm dialog overlay. Separate from .theme-overlay, which an old rule hides with display:none !important */
+.confirm-overlay { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; padding: 24px; background: rgba(0, 0, 0, .62); backdrop-filter: blur(6px); }
+
 /* Create account form (Admin > Users) */
 .create-account-panel { display: grid; gap: 12px; margin-bottom: 12px; }
 .create-account-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; align-items: end; }

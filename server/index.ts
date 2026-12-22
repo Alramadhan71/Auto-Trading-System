@@ -9071,6 +9071,7 @@ type BacktestTrade = {
 type BacktestSummary = {
   trades: number;
   returnPct: number;
+  avgBars: number;
   winRate: number;
   avgWinPct: number;
   avgLossPct: number;
@@ -9102,6 +9103,7 @@ function summarizeBacktestTrades(trades: BacktestTrade[]): BacktestSummary {
   return {
     trades: count,
     returnPct: capital / 100 * 100 - 100,
+    avgBars: count ? total(trades, trade => trade.bars) / count : 0,
     winRate: count ? wins.length / count * 100 : 0,
     avgWinPct: wins.length ? total(wins, trade => trade.netPct) / wins.length : 0,
     avgLossPct: losses.length ? total(losses, trade => trade.netPct) / losses.length : 0,
