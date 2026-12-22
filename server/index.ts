@@ -9007,8 +9007,12 @@ const BACKTEST_DIR = path.join(DATA_DIR, 'backtest-cache');
 const BACKTEST_WINDOW = 300;
 const BACKTEST_NOTIONAL_USDT = 100;
 const BACKTEST_START_CAPITAL_USDT = 1000;
-const BACKTEST_STEP_MS: Partial<Record<Timeframe, number>> = { '1m': 60_000, '5m': 300_000 };
-const BACKTEST_MAX_HOLD_BARS: Partial<Record<Timeframe, number>> = { '1m': 60, '5m': 48 };
+const BACKTEST_STEP_MS: Partial<Record<Timeframe, number>> = { '1m': 60_000, '5m': 300_000, '10m': 600_000, '15m': 900_000, '1h': 3_600_000, '2h': 7_200_000, '4h': 14_400_000, '1d': 86_400_000 };
+const BACKTEST_MAX_HOLD_BARS: Partial<Record<Timeframe, number>> = { '1m': 60, '5m': 48, '10m': 24, '15m': 32, '1h': 24, '2h': 24, '4h': 18, '1d': 20 };
+const BACKTEST_TIMEFRAMES: Timeframe[] = ['1m', '5m', '10m', '15m', '1h', '2h', '4h', '1d'];
+// Fixed costs (taker fee per side, slippage per side). The client no longer sets these.
+const BACKTEST_FEE_PCT = { spot: 0.1, futures: 0.05 };
+const BACKTEST_SLIPPAGE_PCT = 0.02;
 const BACKTEST_SYMBOL_PATTERN = /^[A-Z0-9]{3,20}$/;
 
 type BacktestTrade = {
@@ -9087,6 +9091,19 @@ async function fetchBinanceKlinesRange(market: TradingVenue, symbol: string, tim
 }
 
 async function loadBacktestCandles(market: TradingVenue, symbol: string, timeframe: Timeframe, days: number): Promise<Candle[]> {
+  if (timeframe !== '10m') return loadBacktestCandlesRaw(market, symbol, timeframe, days);
+  // Binance has no 10m interval: build it from 5m pairs, the same way the live scanner does.
+  const fives = await loadBacktestCandlesRaw(market, symbol, '5m', days);
+  const out: Candle[] = [];
+  for (let i = 0; i + 1 < fives.length; i += 2) {
+    const a = fives[i];
+    const b = fives[i + 1];
+    out.push({ openTime: a.openTime, open: a.open, high: Math.max(a.high, b.high), low: Math.min(a.low, b.low), close: b.close, volume: a.volume + b.volume, closeTime: b.closeTime });
+  }
+  return out;
+}
+
+async function loadBacktestCandlesRaw(market: TradingVenue, symbol: string, timeframe: Timeframe, days: number): Promise<Candle[]> {
   const to = Date.now();
   const from = to - days * 86_400_000;
   const step = BACKTEST_STEP_MS[timeframe] ?? 60_000;
@@ -9288,7 +9305,7 @@ async function runBacktestJob(job: BacktestJob, request: BacktestJobRequest) {
       });
       results.push({ strategyId: strategy.id, strategyName: strategy.name, ...buildBacktestResult(trades, candles) });
     }
-    job.result = { mode: request.mode, symbol: request.symbol, market: request.market, timeframe: request.timeframe, days: request.days, feePct: request.feePct, slippagePct: request.slippagePct, results };
+    job.result = { mode: request.mode, symbol: request.symbol, market: request.market, timeframe: request.timeframe, days: request.days, feePct: request.feePct, slippagePct: request.slippagePct, stepMs: BACKTEST_STEP_MS[request.timeframe] ?? 60_000, results };
     job.progress = 100;
     job.message = 'Done';
     job.status = 'done';
@@ -9308,10 +9325,10 @@ app.post('/api/backtest/jobs', requireAuth, (req, res) => {
   const mode: BacktestJobRequest['mode'] = body.mode === 'compare' ? 'compare' : 'single';
   const symbol = String(body.symbol ?? '').trim().toUpperCase();
   const market: TradingVenue = body.market === 'futures' ? 'futures' : 'spot';
-  const timeframe: Timeframe | null = body.timeframe === '1m' ? '1m' : body.timeframe === '5m' ? '5m' : null;
+  const timeframe = BACKTEST_TIMEFRAMES.find(item => item === body.timeframe) ?? null;
   const days = Math.min(730, Math.max(7, Math.round(Number(body.days) || 730)));
-  const feePct = Math.min(1, Math.max(0, Number(body.feePct ?? 0.1)));
-  const slippagePct = Math.min(1, Math.max(0, Number(body.slippagePct ?? 0.02)));
+  const feePct = market === 'futures' ? BACKTEST_FEE_PCT.futures : BACKTEST_FEE_PCT.spot;
+  const slippagePct = BACKTEST_SLIPPAGE_PCT;
   if (!BACKTEST_SYMBOL_PATTERN.test(symbol)) {
     res.status(400).json({ ok: false, message: 'Invalid symbol. Use the exchange symbol, for example BTCUSDT.' });
     return;
