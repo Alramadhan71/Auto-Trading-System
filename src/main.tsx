@@ -1308,6 +1308,8 @@ function App() {
   const deferredTickers = useDeferredValue(tickers);
   const deferredFuturesTickers = useDeferredValue(futuresTickers);
   const isAuthenticated = Boolean(appSessionUser);
+  // Once the workspace has a logged-in portal view, switching pages must never fall back to the login screen.
+  const hasWorkspaceSession = isAuthenticated || autoTradePortalView !== 'login';
   const marketLabel = activeMarketFamily === 'us-stocks'
     ? 'US Stock Market'
     : activeMarketFamily === 'saudi-stocks'
@@ -1329,7 +1331,7 @@ function App() {
     if (nextPage !== 'home' && !activeMarketFamily) {
       setActiveMarketFamily('crypto');
     }
-    if (nextPage !== 'home' && !isAuthenticated) {
+    if (nextPage !== 'home' && !hasWorkspaceSession) {
       // The local session can be empty while the server cookie is still valid.
       // Confirm with the server first, so a logged-in user is not sent back to the login page.
       const session = await api<{ ok: boolean; user: AuthSessionUser | null }>('/api/auth/session').catch(() => null);
@@ -1356,12 +1358,12 @@ function App() {
   const openAutoTradeLogin = () => {
     if (!activeMarketFamily) setActiveMarketFamily('crypto');
     try {
-      if (!isAuthenticated) localStorage.setItem('autoTrade.portalView', 'login');
+      if (!hasWorkspaceSession) localStorage.setItem('autoTrade.portalView', 'login');
     } catch {
       // Keep navigation working even if storage is unavailable.
     }
-    if (!isAuthenticated) setAutoTradePortalView('login');
-    else setAutoTradePortalView(getAuthenticatedPortalView());
+    if (!hasWorkspaceSession) setAutoTradePortalView('login');
+    else if (appSessionUser) setAutoTradePortalView(getAuthenticatedPortalView());
     setPage('auto-trade');
   };
 
@@ -1492,7 +1494,7 @@ function App() {
           openAutoTradeLogin={openAutoTradeLogin}
           openSymbolChart={openSymbolChart}
         />}
-        {page === 'dashboard' && isAuthenticated && <DashboardPage
+        {page === 'dashboard' && hasWorkspaceSession && <DashboardPage
           stats={deferredStats}
           signals={deferredSignals}
           tickers={tickers}
@@ -1607,24 +1609,30 @@ function NotificationsPanel({
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [clearBusy, setClearBusy] = useState(false);
   const [clearError, setClearError] = useState('');
-  const clearAllNotifications = async () => {
-    setClearBusy(true);
-    setClearError('');
+  // Delete all only hides the notifications on this screen (per browser). Nothing is removed on the server,
+  // so it works the same for admin and user accounts.
+  const [clearedAt, setClearedAt] = useState<number>(() => {
     try {
-      await api('/api/notifications/clear', { method: 'POST' });
-      setConfirmClearOpen(false);
-    } catch (error) {
-      // Close the dialog so the error is visible on the panel itself.
-      setConfirmClearOpen(false);
-      setClearError(error instanceof Error && error.message ? error.message : 'Could not delete notifications. Please try again.');
-    } finally {
-      setClearBusy(false);
+      return Number(localStorage.getItem('autoTrade.notificationsClearedAt')) || 0;
+    } catch {
+      return 0;
     }
+  });
+  const visibleNotifications = notifications.filter(n => n.time > clearedAt);
+  const clearAllNotifications = () => {
+    const now = Date.now();
+    try {
+      localStorage.setItem('autoTrade.notificationsClearedAt', String(now));
+    } catch {
+      // Hiding still works for this session when storage is blocked.
+    }
+    setClearedAt(now);
+    setConfirmClearOpen(false);
   };
   const signalSideById = new Map(signals.map(signal => [signal.id, signal.side]));
   return <section id="dashboard-notifications" className="panel dashboard-notifications-panel">
     <div className="section-title"><h2>Notifications</h2><p>Trade entries and exits.</p></div>
-    <button type="button" className="danger-action-button notifications-clear-button" disabled={notifications.length === 0 || clearBusy} onClick={() => { setClearError(''); setConfirmClearOpen(true); }}>Delete all</button>
+    <button type="button" className="danger-action-button notifications-clear-button" disabled={visibleNotifications.length === 0} onClick={() => setConfirmClearOpen(true)}>Delete all</button>
     {clearError && <p className="notifications-clear-error" role="alert">{clearError}</p>}
     {confirmClearOpen && createPortal(<div className="theme-overlay" role="dialog" aria-modal="true">
       <div className="theme-modal confirm-modal">
@@ -1636,7 +1644,7 @@ function NotificationsPanel({
           <button type="button" onClick={() => setConfirmClearOpen(false)}>Close</button>
         </header>
         <p>هل أنت متأكد أنك تريد حذف جميع الإشعارات؟</p>
-        <p>This removes every notification from the list and cannot be undone.</p>
+        <p>This hides the current notifications on this screen only. New notifications will still appear.</p>
         <div className="confirm-modal-actions">
           <button type="button" className="ghost" onClick={() => setConfirmClearOpen(false)} disabled={clearBusy}>Cancel</button>
           <button type="button" className="danger" onClick={clearAllNotifications} disabled={clearBusy}>{clearBusy ? 'Deleting...' : 'Yes, Delete'}</button>
@@ -1644,7 +1652,7 @@ function NotificationsPanel({
       </div>
     </div>, document.body)}
     <div className="notifications">
-      {notifications.map(n => {
+      {visibleNotifications.map(n => {
         const side = extractSide(n.message) ?? signalSideById.get(extractSignalId(n.title));
         const tradeId = extractSignalId(n.title);
         return <button type="button" key={n.id} className={`notification-card ${n.level}`} onClick={() => onSelectTrade?.(tradeId || null)}>
