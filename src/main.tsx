@@ -3735,6 +3735,8 @@ function AutoTradePage({
   initialPortalView?: 'login' | 'user' | 'admin';
 }) {
   const [portalView, setPortalView] = useState<'login' | 'user' | 'admin'>(initialPortalView);
+  // Heavy ledger and replay work only runs while a logged-in workspace is shown.
+  const workspaceActive = portalView !== 'login';
   const [adminWorkspaceTab, setAdminWorkspaceTab] = useState<'portfolio' | 'strategies' | 'users' | 'settings'>('portfolio');
   const [analysisView, setAnalysisView] = useState<'performance' | 'notifications' | null>(null);
   const [sidebarSectionOpen, setSidebarSectionOpen] = useState<Record<'portfolio' | 'strategies' | 'users' | 'settings', boolean>>({
@@ -3854,8 +3856,8 @@ function AutoTradePage({
     shadowD: readShadowRuleProfile('shadowD', buildDefaultShadowProfile('shadowD', baseShadowProfile))
   }));
 
-  const insightRows = useMemo(() => buildInsightRows(signals, strategies, tickers)
-    .sort((a, b) => b.winRate - a.winRate || b.closed - a.closed || b.total - a.total), [signals, strategies, tickers]);
+  const insightRows = useMemo(() => !workspaceActive ? [] : buildInsightRows(signals, strategies, tickers)
+    .sort((a, b) => b.winRate - a.winRate || b.closed - a.closed || b.total - a.total), [workspaceActive, signals, strategies, tickers]);
   const lead = insightRows[0] ?? null;
   const [sessionUser, setSessionUser] = useState<AuthSessionUser | null>(null);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
@@ -4671,7 +4673,7 @@ function AutoTradePage({
     },
     startingCapital: 0
   }), []);
-  const liveReplay = useMemo(() => autoMode === 'live' ? emptyReplay : simulatePortfolioReplay(portfolioSignals, tickers, futuresTickers, baseShadowProfile, venueMode), [autoMode, baseShadowProfile, emptyReplay, futuresTickers, portfolioSignals, tickers, venueMode]);
+  const liveReplay = useMemo(() => !workspaceActive || autoMode === 'live' ? emptyReplay : simulatePortfolioReplay(portfolioSignals, tickers, futuresTickers, baseShadowProfile, venueMode), [workspaceActive, autoMode, baseShadowProfile, emptyReplay, futuresTickers, portfolioSignals, tickers, venueMode]);
   const portfolioTradeRows = liveReplay.tradeRows;
   const portfolioClosedPnl = liveReplay.closedPnl;
   const portfolioOpenPnl = liveReplay.openPnl;
