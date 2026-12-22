@@ -3771,7 +3771,8 @@ function BacktestPanel() {
   const [market, setMarket] = useState<'spot' | 'futures'>('spot');
   const [timeframe, setTimeframe] = useState<BacktestTimeframe>('5m');
   const [strategyId, setStrategyId] = useState('');
-  const [days, setDays] = useState(730);
+  // Kept as text so the box can be empty while typing; capped at 730.
+  const [daysInput, setDaysInput] = useState('7');
   const [job, setJob] = useState<BacktestJobView | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -3811,7 +3812,7 @@ function BacktestPanel() {
       const response = await api<{ ok: boolean; jobId: string }>('/api/backtest/jobs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode, symbol, market, timeframe, strategyId, days })
+        body: JSON.stringify({ mode, symbol, market, timeframe, strategyId, days: Math.min(730, Math.max(7, Number(daysInput) || 7)) })
       });
       setJob({ id: response.jobId, status: 'queued', progress: 0, message: 'Queued' });
     } catch (err) {
@@ -3832,7 +3833,7 @@ function BacktestPanel() {
       <LedgerOptionDropdown label="Market" value={market} options={[{ value: 'spot', label: 'Spot' }, { value: 'futures', label: 'Futures' }]} onChange={setMarket} />
       <LedgerOptionDropdown label="Timeframe" value={timeframe} options={BACKTEST_TIMEFRAMES.map(item => ({ value: item, label: item }))} onChange={setTimeframe} />
       <LedgerOptionDropdown label="Strategy" value={strategyId} options={strategies.length ? strategies.map(item => ({ value: item.id, label: item.name })) : [{ value: '', label: 'Loading strategies...' }]} onChange={setStrategyId} />
-      <label className="ledger-option-field backtest-days"><span>Days (max 730)</span><input type="number" inputMode="numeric" min={7} max={730} value={days} onChange={event => setDays(Number(event.target.value))} /></label>
+      <label className="ledger-option-field backtest-days"><span>Days (max 730)</span><input type="number" inputMode="numeric" min={7} max={730} placeholder="7" value={daysInput} onChange={event => { const raw = event.target.value; setDaysInput(raw === '' ? '' : String(Math.min(730, Number(raw)))); }} /></label>
     </div>
     <div className="backtest-actions">
       <button type="button" className="backtest-btn" onClick={() => start('single')} disabled={busy || isRunning || !strategyId}>Run backtest</button>

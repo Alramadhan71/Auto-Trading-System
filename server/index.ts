@@ -9074,7 +9074,7 @@ function summarizeBacktestTrades(trades: BacktestTrade[]): BacktestSummary {
   };
 }
 
-async function fetchBinanceKlinesRange(market: TradingVenue, symbol: string, timeframe: Timeframe, from: number, to: number): Promise<Candle[]> {
+async function fetchBinanceKlinesRange(market: TradingVenue, symbol: string, timeframe: Timeframe, from: number, to: number, onProgress?: (ratio: number) => void): Promise<Candle[]> {
   const step = BACKTEST_STEP_MS[timeframe] ?? 60_000;
   const baseUrl = market === 'futures' ? BINANCE_FUTURES_REST : BINANCE_PUBLIC_REST;
   const route = market === 'futures' ? '/fapi/v1/klines' : '/api/v3/klines';
@@ -9089,16 +9089,17 @@ async function fetchBinanceKlinesRange(market: TradingVenue, symbol: string, tim
       out.push({ openTime: Number(row[0]), open: Number(row[1]), high: Number(row[2]), low: Number(row[3]), close: Number(row[4]), volume: Number(row[5]), closeTime: Number(row[6]) });
     }
     cursor = Number(rows[rows.length - 1][0]) + step;
+    onProgress?.(Math.min(1, (cursor - from) / Math.max(1, to - from)));
     // Stay well under Binance rate limits.
     await new Promise(resolve => setTimeout(resolve, 150));
   }
   return out.filter(candle => candle.closeTime < Date.now());
 }
 
-async function loadBacktestCandles(market: TradingVenue, symbol: string, timeframe: Timeframe, days: number): Promise<Candle[]> {
-  if (timeframe !== '10m') return loadBacktestCandlesRaw(market, symbol, timeframe, days);
+async function loadBacktestCandles(market: TradingVenue, symbol: string, timeframe: Timeframe, days: number, onProgress?: (ratio: number) => void): Promise<Candle[]> {
+  if (timeframe !== '10m') return loadBacktestCandlesRaw(market, symbol, timeframe, days, onProgress);
   // Binance has no 10m interval: build it from 5m pairs, the same way the live scanner does.
-  const fives = await loadBacktestCandlesRaw(market, symbol, '5m', days);
+  const fives = await loadBacktestCandlesRaw(market, symbol, '5m', days, onProgress);
   const out: Candle[] = [];
   for (let i = 0; i + 1 < fives.length; i += 2) {
     const a = fives[i];
@@ -9108,7 +9109,7 @@ async function loadBacktestCandles(market: TradingVenue, symbol: string, timefra
   return out;
 }
 
-async function loadBacktestCandlesRaw(market: TradingVenue, symbol: string, timeframe: Timeframe, days: number): Promise<Candle[]> {
+async function loadBacktestCandlesRaw(market: TradingVenue, symbol: string, timeframe: Timeframe, days: number, onProgress?: (ratio: number) => void): Promise<Candle[]> {
   const to = Date.now();
   const from = to - days * 86_400_000;
   const step = BACKTEST_STEP_MS[timeframe] ?? 60_000;
@@ -9121,10 +9122,10 @@ async function loadBacktestCandlesRaw(market: TradingVenue, symbol: string, time
   }
   let merged: Candle[];
   if (cached.length && cached[0].openTime <= from + step * 2) {
-    const fresh = await fetchBinanceKlinesRange(market, symbol, timeframe, cached[cached.length - 1].openTime + step, to);
+    const fresh = await fetchBinanceKlinesRange(market, symbol, timeframe, cached[cached.length - 1].openTime + step, to, onProgress);
     merged = [...cached, ...fresh];
   } else {
-    merged = await fetchBinanceKlinesRange(market, symbol, timeframe, from, to);
+    merged = await fetchBinanceKlinesRange(market, symbol, timeframe, from, to, onProgress);
   }
   try {
     fs.mkdirSync(BACKTEST_DIR, { recursive: true });
@@ -9292,7 +9293,11 @@ async function runBacktestJob(job: BacktestJob, request: BacktestJobRequest) {
     const selected = request.mode === 'compare' ? strategies : strategies.filter(strategy => strategy.id === request.strategyId);
     if (!selected.length) throw new Error('Unknown strategy.');
     job.message = 'Loading historical candles';
-    const candles = await loadBacktestCandles(request.market, request.symbol, request.timeframe, request.days);
+    // Download is the first 20% of the progress bar; testing fills the rest.
+    const candles = await loadBacktestCandles(request.market, request.symbol, request.timeframe, request.days, ratio => {
+      job.progress = Math.round(ratio * 20);
+      job.message = 'Downloading candles from Binance';
+    });
     if (candles.length < BACKTEST_WINDOW + 10) throw new Error('Not enough candles for this symbol and period.');
     const results = [];
     for (let index = 0; index < selected.length; index += 1) {
@@ -9306,7 +9311,7 @@ async function runBacktestJob(job: BacktestJob, request: BacktestJobRequest) {
         timeframe: request.timeframe,
         feePct: request.feePct,
         slippagePct: request.slippagePct,
-        onProgress: ratio => { job.progress = Math.round((index + ratio) / selected.length * 100); }
+        onProgress: ratio => { job.progress = 20 + Math.round((index + ratio) / selected.length * 80); }
       });
       results.push({ strategyId: strategy.id, strategyName: strategy.name, ...buildBacktestResult(trades, candles) });
     }
@@ -9331,7 +9336,7 @@ app.post('/api/backtest/jobs', requireAuth, (req, res) => {
   const symbol = String(body.symbol ?? '').trim().toUpperCase();
   const market: TradingVenue = body.market === 'futures' ? 'futures' : 'spot';
   const timeframe = BACKTEST_TIMEFRAMES.find(item => item === body.timeframe) ?? null;
-  const days = Math.min(730, Math.max(7, Math.round(Number(body.days) || 730)));
+  const days = Math.min(730, Math.max(7, Math.round(Number(body.days) || 7)));
   const feePct = market === 'futures' ? BACKTEST_FEE_PCT.futures : BACKTEST_FEE_PCT.spot;
   const slippagePct = BACKTEST_SLIPPAGE_PCT;
   if (!BACKTEST_SYMBOL_PATTERN.test(symbol)) {
@@ -9356,6 +9361,8 @@ app.post('/api/backtest/jobs', requireAuth, (req, res) => {
   }
   const id = crypto.randomUUID();
   const job: BacktestJob = { id, status: 'queued', progress: 0, message: 'Queued', createdAt: Date.now() };
+  const ahead = [...backtestJobs.values()].filter(item => item.status === 'queued' || item.status === 'running').length;
+  job.message = ahead === 0 ? 'Starting' : `Waiting for ${ahead} job${ahead > 1 ? 's' : ''} ahead`;
   backtestJobs.set(id, job);
   const request: BacktestJobRequest = { mode, symbol, market, timeframe, strategyId: String(body.strategyId ?? ''), days, feePct, slippagePct };
   // One job at a time keeps the server responsive for live trading.
