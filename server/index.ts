@@ -963,16 +963,14 @@ app.get('/api/auth/session', (req, res) => {
 app.post('/api/auth/login', rateLimit('auth-login', { windowMs: 15 * 60 * 1000, max: 10 }), (req, res) => {
   const login = String(req.body?.username ?? '').trim().toLowerCase();
   const password = String(req.body?.password ?? '');
-  const role = req.body?.role === 'admin' ? 'admin' : 'user';
-  const user = authUsers.find(item =>
-    item.role === role
-    && (
-      item.username.toLowerCase() === login
-      || item.email.toLowerCase() === login
-      || item.name.toLowerCase() === login
-    )
+  // Role is decided by the account itself: one login form for users and admins.
+  const matches = authUsers.filter(item =>
+    item.username.toLowerCase() === login
+    || item.email.toLowerCase() === login
+    || item.name.toLowerCase() === login
   );
-  if (!user || !user.enabled || user.status !== 'approved' || !verifyPassword(password, user.passwordHash)) {
+  const user = matches.find(item => item.enabled && item.status === 'approved' && verifyPassword(password, item.passwordHash));
+  if (!user) {
     res.status(401).json({ ok: false, message: 'Invalid credentials or account is not approved.' });
     return;
   }

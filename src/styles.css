@@ -24222,3 +24222,11 @@ body,
   color: var(--danger);
   font-size: 13px;
 }
+
+/* Feed delay badges: same nav-badge shape, colour and seconds show how late each feed is */
+.feed-delay-badge { font-variant-numeric: tabular-nums; border-color: currentColor !important; }
+.feed-delay-badge.fresh { color: #22c55e !important; background: rgba(34, 197, 94, .12) !important; }
+.feed-delay-badge.warn { color: #f59e0b !important; background: rgba(245, 158, 11, .12) !important; }
+.feed-delay-badge.stale,
+.feed-delay-badge.none { color: #ef4444 !important; background: rgba(239, 68, 68, .12) !important; }
+.feed-status-row .feed-delay-badge { font-size: 12px; font-weight: 800; }

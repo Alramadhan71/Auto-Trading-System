@@ -799,10 +799,12 @@ function FeedStatusBadge({ label, at }: { label: string; at: number | null }) {
     const id = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, []);
-  if (at === null) return <span className="nav-badge subtle" title={`${label} feed not connected`}>{label} · No feed</span>;
+  if (at === null) return <span className="nav-badge feed-delay-badge none" title={`${label} feed not connected`}>{label} · No feed</span>;
   const ageMs = now - at;
-  const live = ageMs < 2000;
-  return <span className={`nav-badge ${live ? 'glow' : 'subtle'}`} title={`Last update ${(ageMs / 1000).toFixed(1)}s ago`}>{label} · {live ? 'Live' : 'Stale'}</span>;
+  const tone = ageMs < 2000 ? 'fresh' : ageMs < 10000 ? 'warn' : 'stale';
+  const seconds = (ageMs / 1000).toFixed(1);
+  const text = tone === 'fresh' ? 'Live' : tone === 'warn' ? 'Delayed' : 'Stale';
+  return <span className={`nav-badge feed-delay-badge ${tone}`} title={`Last update ${seconds}s ago`}>{label} · {text} {seconds}s</span>;
 }
 
 const tradeSearchMatches = (signal: Pick<Signal, 'id' | 'symbol' | 'strategyName'>, query: string) => {
@@ -1323,11 +1325,20 @@ function App() {
     }
   };
 
-  const navigateToPage = (nextPage: Page) => {
+  const navigateToPage = async (nextPage: Page) => {
     if (nextPage !== 'home' && !activeMarketFamily) {
       setActiveMarketFamily('crypto');
     }
     if (nextPage !== 'home' && !isAuthenticated) {
+      // The local session can be empty while the server cookie is still valid.
+      // Confirm with the server first, so a logged-in user is not sent back to the login page.
+      const session = await api<{ ok: boolean; user: AuthSessionUser | null }>('/api/auth/session').catch(() => null);
+      if (session?.user) {
+        setAppSessionUser(session.user);
+        setAutoTradePortalView(getAuthenticatedPortalView(session.user));
+        setPage(nextPage);
+        return;
+      }
       try {
         localStorage.setItem('autoTrade.portalView', 'login');
       } catch {
@@ -1603,6 +1614,8 @@ function NotificationsPanel({
       await api('/api/notifications/clear', { method: 'POST' });
       setConfirmClearOpen(false);
     } catch (error) {
+      // Close the dialog so the error is visible on the panel itself.
+      setConfirmClearOpen(false);
       setClearError(error instanceof Error && error.message ? error.message : 'Could not delete notifications. Please try again.');
     } finally {
       setClearBusy(false);
@@ -1611,7 +1624,8 @@ function NotificationsPanel({
   const signalSideById = new Map(signals.map(signal => [signal.id, signal.side]));
   return <section id="dashboard-notifications" className="panel dashboard-notifications-panel">
     <div className="section-title"><h2>Notifications</h2><p>Trade entries and exits.</p></div>
-    <button type="button" className="danger notifications-clear-button" disabled={notifications.length === 0} onClick={() => setConfirmClearOpen(true)}>Delete all</button>
+    <button type="button" className="danger-action-button notifications-clear-button" disabled={notifications.length === 0 || clearBusy} onClick={() => { setClearError(''); setConfirmClearOpen(true); }}>Delete all</button>
+    {clearError && <p className="notifications-clear-error" role="alert">{clearError}</p>}
     {confirmClearOpen && createPortal(<div className="theme-overlay" role="dialog" aria-modal="true">
       <div className="theme-modal confirm-modal">
         <header>
@@ -1627,7 +1641,6 @@ function NotificationsPanel({
           <button type="button" className="ghost" onClick={() => setConfirmClearOpen(false)} disabled={clearBusy}>Cancel</button>
           <button type="button" className="danger" onClick={clearAllNotifications} disabled={clearBusy}>{clearBusy ? 'Deleting...' : 'Yes, Delete'}</button>
         </div>
-        {clearError && <p className="notifications-clear-error">{clearError}</p>}
       </div>
     </div>, document.body)}
     <div className="notifications">
@@ -4506,7 +4519,7 @@ function AutoTradePage({
       const response = await api<{ ok: boolean; user: AuthSessionUser }>('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username, password, role: loginRole })
+        body: JSON.stringify({ username, password })
       });
       setSessionUser(response.user);
       onAuthChange?.(response.user);
@@ -5794,10 +5807,6 @@ function AutoTradePage({
               <span>Secure trading access</span>
               <h1>Login to Your Account</h1>
             </div>
-            <div className="role-switch" aria-label="Account type">
-              <button type="button" className={loginRole === 'user' ? 'active' : ''} onClick={() => { setLoginRole('user'); setAuthMessage(''); setLoginPasswordVisible(false); }}>User</button>
-              <button type="button" className={loginRole === 'admin' ? 'active' : ''} onClick={() => { setLoginRole('admin'); setAuthMessage(''); setLoginPasswordVisible(false); }}>Admin</button>
-            </div>
             <div className="auto-auth-form">
               <label className="auth-input-shell">
                 <UserCog size={18} />
@@ -5981,7 +5990,7 @@ function AutoTradePage({
       </aside>
 
       <main className="execution-workspace-main">
-        {analysisView && <AnalysisPanel view={analysisView} stats={analysisStats} signals={signals} tickers={tickers} futuresTickers={futuresTickers} notifications={analysisNotifications} selected={selected} />}
+        {analysisView ? <AnalysisPanel view={analysisView} stats={analysisStats} signals={signals} tickers={tickers} futuresTickers={futuresTickers} notifications={analysisNotifications} selected={selected} /> : (<>
       <SidebarAvatarCropper editor={{ avatarInputRef, sidebarAvatar, avatarCropImage, avatarCropZoom, avatarCropOffset, updateSidebarAvatar, closeAvatarCropper, saveCroppedAvatar, startAvatarDrag, moveAvatarDrag, stopAvatarDrag, setAvatarCropZoom, setAvatarCropOffset }} />
 
       <div className="auto-trade-headbar execution-content-header">
@@ -7298,6 +7307,7 @@ function AutoTradePage({
           </div>
         </div>
       </div>}
+      </>)}
       </main>
     </div>
     <TradeChartModal trade={chartTrade} latestTicker={chartTrade ? (chartTrade.market === 'futures' ? futuresTickers.get(chartTrade.symbol) : tickers.get(chartTrade.symbol)) : undefined} onClose={() => setChartTrade(null)} />
