@@ -3690,10 +3690,172 @@ function SidebarAvatarCropper({ editor }: { editor: ReturnType<typeof useSidebar
   </div>;
 }
 
-function AnalysisPanel({ view, stats, signals, tickers, futuresTickers, notifications, selected }: { view: 'performance' | 'notifications'; stats: Stat[]; signals: Signal[]; tickers: Map<string, Ticker>; futuresTickers: Map<string, Ticker>; notifications: Notification[]; selected: Set<string> }) {
+type BacktestSummaryView = { trades: number; winRate: number; avgWinPct: number; avgLossPct: number; expectancyPct: number; profitFactor: number | null; netPnlUsdt: number; maxDrawdownPct: number; avgR: number };
+type BacktestTradeView = { entryTime: number; exitTime: number; side: 'LONG' | 'SHORT'; entry: number; exit: number; exitReason: string; netPct: number; bars: number };
+type BacktestResultView = { strategyId: string; strategyName: string; candles: number; dataFrom: number; dataTo: number; full: BacktestSummaryView; inSample: BacktestSummaryView; outOfSample: BacktestSummaryView; yearly: (BacktestSummaryView & { year: number })[]; warnings: string[]; equity: { time: number; equity: number }[]; trades: BacktestTradeView[] };
+type BacktestJobView = { id: string; status: 'queued' | 'running' | 'done' | 'error'; progress: number; message: string; error?: string; result?: { mode: 'single' | 'compare'; results: BacktestResultView[] } };
+
+const backtestPct = (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`;
+const backtestUsd = (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(2)} USDT`;
+const backtestPf = (value: number | null) => (value === null ? 'No losses' : value.toFixed(2));
+const backtestDate = (value: number) => new Date(value).toISOString().slice(0, 16).replace('T', ' ');
+
+function BacktestEquityChart({ points }: { points: { time: number; equity: number }[] }) {
+  if (points.length < 2) return <p className="backtest-note">Not enough trades to draw an equity curve.</p>;
+  const width = 640;
+  const height = 170;
+  const values = points.map(point => point.equity);
+  const min = Math.min(1000, ...values);
+  const max = Math.max(1000, ...values);
+  const span = max - min || 1;
+  const toY = (value: number) => height - ((value - min) / span) * height;
+  const line = points.map((point, index) => `${(index / (points.length - 1)) * width},${toY(point.equity)}`).join(' ');
+  const last = points[points.length - 1].equity;
+  return <svg className="backtest-equity" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" role="img" aria-label="Equity curve">
+    <line x1="0" x2={width} y1={toY(1000)} y2={toY(1000)} className="backtest-baseline" />
+    <polyline points={line} fill="none" stroke={last >= 1000 ? '#22c55e' : '#ef4444'} strokeWidth="2" />
+  </svg>;
+}
+
+function BacktestSingleResult({ result }: { result: BacktestResultView }) {
+  const s = result.full;
+  const cards: [string, string, boolean | null][] = [
+    ['Trades', String(s.trades), null],
+    ['Win rate', `${s.winRate.toFixed(1)}%`, null],
+    ['Expectancy / trade', backtestPct(s.expectancyPct), s.expectancyPct >= 0],
+    ['Profit factor', backtestPf(s.profitFactor), s.profitFactor === null ? true : s.profitFactor >= 1],
+    ['Net PnL (100 USDT/trade)', backtestUsd(s.netPnlUsdt), s.netPnlUsdt >= 0],
+    ['Max drawdown', `${s.maxDrawdownPct.toFixed(2)}%`, null],
+    ['Avg win', backtestPct(s.avgWinPct), null],
+    ['Avg loss', backtestPct(s.avgLossPct), null],
+    ['Avg R', s.avgR.toFixed(2), null]
+  ];
+  const oos = result.outOfSample;
+  return <div className="backtest-result">
+    <div className="backtest-cards">
+      {cards.map(([label, value, good]) => <article key={label}><span>{label}</span><strong className={good === null ? '' : good ? 'good' : 'bad'}>{value}</strong></article>)}
+    </div>
+    <p className="backtest-note">{`Data: ${backtestDate(result.dataFrom)} → ${backtestDate(result.dataTo)} · ${result.candles.toLocaleString('en-US')} candles · Out-of-sample (last 25%): ${oos.trades} trades, expectancy ${backtestPct(oos.expectancyPct)}, win rate ${oos.winRate.toFixed(1)}%`}</p>
+    {result.warnings.length > 0 && <ul className="backtest-warnings">{result.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>}
+    <BacktestEquityChart points={result.equity} />
+    <h3 className="backtest-subtitle">By year</h3>
+    <table className="backtest-table">
+      <thead><tr><th>Year</th><th>Trades</th><th>Win rate</th><th>Expectancy</th><th>Net PnL</th><th>Max DD</th></tr></thead>
+      <tbody>{result.yearly.map(row => <tr key={row.year}>
+        <td>{row.year}</td><td>{row.trades}</td><td>{row.winRate.toFixed(1)}%</td>
+        <td className={row.expectancyPct >= 0 ? 'good' : 'bad'}>{backtestPct(row.expectancyPct)}</td>
+        <td className={row.netPnlUsdt >= 0 ? 'good' : 'bad'}>{backtestUsd(row.netPnlUsdt)}</td>
+        <td>{row.maxDrawdownPct.toFixed(2)}%</td>
+      </tr>)}</tbody>
+    </table>
+    <h3 className="backtest-subtitle">Latest trades</h3>
+    <table className="backtest-table">
+      <thead><tr><th>Exit time</th><th>Side</th><th>Entry</th><th>Exit</th><th>Reason</th><th>Bars</th><th>Net</th></tr></thead>
+      <tbody>{result.trades.slice(0, 50).map((trade, index) => <tr key={`${trade.exitTime}-${index}`}>
+        <td>{backtestDate(trade.exitTime)}</td><td>{trade.side}</td><td>{trade.entry.toFixed(4)}</td><td>{trade.exit.toFixed(4)}</td>
+        <td>{trade.exitReason}</td><td>{trade.bars}</td>
+        <td className={trade.netPct >= 0 ? 'good' : 'bad'}>{backtestPct(trade.netPct)}</td>
+      </tr>)}</tbody>
+    </table>
+  </div>;
+}
+
+function BacktestCompareTable({ results }: { results: BacktestResultView[] }) {
+  return <table className="backtest-table backtest-compare">
+    <thead><tr><th>Strategy</th><th>Trades</th><th>Win rate</th><th>Expectancy</th><th>Profit factor</th><th>Net PnL</th><th>Max DD</th><th>OOS trades</th><th>OOS expectancy</th></tr></thead>
+    <tbody>{results.map(row => <tr key={row.strategyId}>
+      <td>{row.strategyName}</td><td>{row.full.trades}</td><td>{row.full.winRate.toFixed(1)}%</td>
+      <td className={row.full.expectancyPct >= 0 ? 'good' : 'bad'}>{backtestPct(row.full.expectancyPct)}</td>
+      <td>{backtestPf(row.full.profitFactor)}</td>
+      <td className={row.full.netPnlUsdt >= 0 ? 'good' : 'bad'}>{backtestUsd(row.full.netPnlUsdt)}</td>
+      <td>{row.full.maxDrawdownPct.toFixed(2)}%</td><td>{row.outOfSample.trades}</td>
+      <td className={row.outOfSample.expectancyPct >= 0 ? 'good' : 'bad'}>{backtestPct(row.outOfSample.expectancyPct)}</td>
+    </tr>)}</tbody>
+  </table>;
+}
+
+function BacktestPanel() {
+  const [strategies, setStrategies] = useState<{ id: string; name: string }[]>([]);
+  const [symbol, setSymbol] = useState('BTCUSDT');
+  const [market, setMarket] = useState<'spot' | 'futures'>('spot');
+  const [timeframe, setTimeframe] = useState<'1m' | '5m'>('5m');
+  const [strategyId, setStrategyId] = useState('');
+  const [days, setDays] = useState(730);
+  const [feePct, setFeePct] = useState(0.1);
+  const [slippagePct, setSlippagePct] = useState(0.02);
+  const [job, setJob] = useState<BacktestJobView | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const isRunning = job?.status === 'queued' || job?.status === 'running';
+
+  useEffect(() => {
+    api<{ strategies: { id: string; name: string }[] }>('/api/backtest/strategies')
+      .then(response => {
+        setStrategies(response.strategies);
+        setStrategyId(current => current || response.strategies[0]?.id || '');
+      })
+      .catch(() => setError('Could not load strategies. Please log in again.'));
+  }, []);
+
+  useEffect(() => {
+    if (!job || (job.status !== 'queued' && job.status !== 'running')) return;
+    const timer = window.setTimeout(() => {
+      api<{ ok: boolean; job: BacktestJobView }>(`/api/backtest/jobs/${job.id}`)
+        .then(response => setJob(response.job))
+        .catch(() => setError('Lost connection to the backtest job.'));
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [job]);
+
+  const start = async (mode: 'single' | 'compare') => {
+    setError('');
+    setBusy(true);
+    setJob(null);
+    try {
+      const response = await api<{ ok: boolean; jobId: string }>('/api/backtest/jobs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode, symbol, market, timeframe, strategyId, days, feePct, slippagePct })
+      });
+      setJob({ id: response.jobId, status: 'queued', progress: 0, message: 'Queued' });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Backtest could not start.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const single = job?.status === 'done' && job.result?.mode === 'single' ? job.result.results[0] : null;
+  const compare = job?.status === 'done' && job.result?.mode === 'compare' ? [...job.result.results].sort((a, b) => b.full.expectancyPct - a.full.expectancyPct) : null;
+
+  return <section className="panel backtest-panel">
+    <div className="section-title"><h2>Strategy Backtest</h2><p>Replays a strategy on closed historical candles with fees and slippage. The last 25% of the period is tested out-of-sample.</p></div>
+    <div className="backtest-form">
+      <label><span>Symbol</span><input value={symbol} onChange={event => setSymbol(event.target.value.toUpperCase())} placeholder="BTCUSDT" /></label>
+      <label><span>Market</span><select value={market} onChange={event => setMarket(event.target.value as 'spot' | 'futures')}><option value="spot">Spot</option><option value="futures">Futures</option></select></label>
+      <label><span>Timeframe</span><select value={timeframe} onChange={event => setTimeframe(event.target.value as '1m' | '5m')}><option value="1m">1m</option><option value="5m">5m</option></select></label>
+      <label><span>Strategy</span><select value={strategyId} onChange={event => setStrategyId(event.target.value)}>{strategies.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+      <label><span>Days (max 730)</span><input type="number" min={7} max={730} value={days} onChange={event => setDays(Number(event.target.value))} /></label>
+      <label><span>Fee % per side</span><input type="number" min={0} step={0.01} value={feePct} onChange={event => setFeePct(Number(event.target.value))} /></label>
+      <label><span>Slippage % per side</span><input type="number" min={0} step={0.01} value={slippagePct} onChange={event => setSlippagePct(Number(event.target.value))} /></label>
+      <div className="backtest-actions">
+        <button type="button" onClick={() => start('single')} disabled={busy || isRunning || !strategyId}>Run backtest</button>
+        <button type="button" className="ghost" onClick={() => start('compare')} disabled={busy || isRunning}>Compare all strategies</button>
+      </div>
+    </div>
+    {error && <p className="notifications-clear-error" role="alert">{error}</p>}
+    {isRunning && job && <div className="backtest-progress"><div style={{ width: `${job.progress}%` }} /><span>{`${job.message} · ${job.progress}%`}</span></div>}
+    {job?.status === 'error' && <p className="notifications-clear-error" role="alert">{job.error}</p>}
+    {single && <BacktestSingleResult result={single} />}
+    {compare && <BacktestCompareTable results={compare} />}
+  </section>;
+}
+
+function AnalysisPanel({ view, stats, signals, tickers, futuresTickers, notifications, selected }: { view: 'performance' | 'notifications' | 'backtest';stats: Stat[]; signals: Signal[]; tickers: Map<string, Ticker>; futuresTickers: Map<string, Ticker>; notifications: Notification[]; selected: Set<string> }) {
   const [commandRange, setCommandRange] = useState<PerformanceRange>('24h');
   const [customFrom, setCustomFrom] = useState(() => toDateInput(Date.now() - 7 * 24 * 60 * 60 * 1000));
   const [customTo, setCustomTo] = useState(() => toDateInput(Date.now()));
+  if (view === 'backtest') return <BacktestPanel />;
   return <PerformanceChart
     stats={stats}
     signals={signals}
@@ -3759,7 +3921,7 @@ function AutoTradePage({
   // Heavy ledger and replay work only runs while a logged-in workspace is shown.
   const workspaceActive = portalView !== 'login';
   const [adminWorkspaceTab, setAdminWorkspaceTab] = useState<'portfolio' | 'strategies' | 'users' | 'settings'>('portfolio');
-  const [analysisView, setAnalysisView] = useState<'performance' | 'notifications' | null>(null);
+  const [analysisView, setAnalysisView] = useState<'performance' | 'notifications' | 'backtest' | null>(null);
   const [sidebarSectionOpen, setSidebarSectionOpen] = useState<Record<'portfolio' | 'strategies' | 'users' | 'settings', boolean>>({
     portfolio: true,
     strategies: true,
@@ -5977,6 +6139,7 @@ function AutoTradePage({
           <div className="execution-sidebar-subnav">
             <button type="button" className={analysisView === 'performance' ? 'active' : ''} onClick={() => setAnalysisView('performance')}>Performance</button>
             <button type="button" className={analysisView === 'notifications' ? 'active' : ''} onClick={() => setAnalysisView('notifications')}>Notifications</button>
+            <button type="button" className={analysisView === 'backtest' ? 'active' : ''} onClick={() => setAnalysisView('backtest')}>Backtest</button>
           </div>
         </div>
         <div className="execution-sidebar-footer">
