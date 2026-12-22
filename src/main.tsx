@@ -1410,7 +1410,7 @@ function App() {
   };
 
   const saveSelection = async (nextSelected = selected, nextTimeframes = timeframes, nextExitModes = exitModes, nextMarketScope = strategyMarketScope) => {
-    const safeTimeframes = new Set(defaultSelectedTimeframes);
+    const safeTimeframes = new Set(nextTimeframes.size > 0 ? nextTimeframes : defaultSelectedTimeframes);
     const safeExitModes = nextExitModes.size > 0 ? nextExitModes : new Set<ExitMode>(['strategy-defined']);
     setSelected(new Set(nextSelected));
     setTimeframes(new Set(safeTimeframes));
@@ -3768,6 +3768,38 @@ function BacktestCompareTable({ results, stepMs }: { results: BacktestResultView
   </table>;
 }
 
+function SignalChannelTokenForm({ configured, onSaved }: { configured: boolean; onSaved: () => void }) {
+  const [token, setToken] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null);
+  const save = async () => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await api('/api/telegram/public-token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: token.trim() })
+      });
+      setToken('');
+      setMessage({ tone: 'good', text: 'Bot token saved.' });
+      onSaved();
+    } catch (err) {
+      setMessage({ tone: 'bad', text: err instanceof Error ? err.message : 'Save failed.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <form className="signal-token-form" autoComplete="off" onSubmit={event => { event.preventDefault(); if (token.trim() && !busy) save(); }}>
+    <label>
+      <span>Bot token {configured ? '(saved)' : '(missing)'}</span>
+      <input type="password" value={token} onChange={event => setToken(event.target.value)} placeholder="123456:ABC..." autoComplete="new-password" name="signal-bot-token" />
+    </label>
+    <button type="submit" disabled={busy || !token.trim()}>{busy ? 'Saving...' : 'Save token'}</button>
+    {message && <small className={message.tone === 'good' ? 'good' : 'bad'} role="status">{message.text}</small>}
+  </form>;
+}
+
 function CreateAccountPanel() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -4404,12 +4436,11 @@ function AutoTradePage({
       setAdminControlMessage(enabled ? 'All strategies, both venues, and all timeframes enabled.' : 'All strategies disabled and filters reset.');
     }).catch(() => setAdminControlMessage('Bulk strategy update failed.'));
   };
+  // One timeframe at a time: strategies only produce trades on the selected timeframe.
   const toggleAdminTimeframe = (timeframe: Timeframe) => {
-    const nextTimeframes = new Set(timeframes);
-    if (nextTimeframes.has(timeframe)) nextTimeframes.delete(timeframe);
-    else nextTimeframes.add(timeframe);
+    const nextTimeframes = new Set<Timeframe>([timeframe]);
     saveSelection(selected, nextTimeframes, undefined, strategyMarketScope).then(() => {
-      setAdminControlMessage(`Timeframes updated: ${allTimeframes.filter(item => nextTimeframes.has(item)).join(' / ') || 'None'}.`);
+      setAdminControlMessage(`Timeframe set to ${timeframe}.`);
     }).catch(() => setAdminControlMessage('Timeframe update failed.'));
   };
   const updateStrategyMarketScope = (scope: StrategyMarketScope) => {
@@ -5907,13 +5938,15 @@ function AutoTradePage({
     if (portalView === 'user' && tabId === 'strategies') setStrategyWorkspaceTab('strategies');
   };
   const adminStrategyMetrics = useMemo(() => {
-    const metrics = new Map<string, { total: number; closed: number; wins: number; winRate: number }>();
+    const metrics = new Map<string, { total: number; closed: number; wins: number; winRate: number; netPct: number }>();
     for (const strategy of strategies) {
       const own = signals.filter(signal => signal.strategyId === strategy.id);
-      const closed = own.filter(signal => signal.status !== 'OPEN');
+      const closed = own.filter(signal => signal.status !== 'OPEN').sort((a, b) => a.openedAt - b.openedAt);
       const wins = own.filter(signal => signal.status === 'WIN').length;
       const winRate = closed.length ? Math.round((wins / closed.length) * 100) : 0;
-      metrics.set(strategy.id, { total: own.length, closed: closed.length, wins, winRate });
+      // Account of 100 USDT: each closed trade compounds by its planned result (WIN = TP %, LOSS = -risk %).
+      const balance = closed.reduce((value, signal) => value * (1 + (signal.status === 'WIN' ? signal.expectedProfitPct : -signal.riskPct) / 100), 100);
+      metrics.set(strategy.id, { total: own.length, closed: closed.length, wins, winRate, netPct: balance - 100 });
     }
     return metrics;
   }, [signals, strategies]);
@@ -6164,9 +6197,9 @@ function AutoTradePage({
           </button>
           {tab.id === 'portfolio' && sidebarSectionOpen.portfolio && <div className="execution-sidebar-subnav">
             {([
-              ['summary', 'Summary'],
-              ['rules', 'Rules'],
-              ['ledger', 'Ledger']
+              ['summary', 'Overview'],
+              ['rules', 'Auto-Trade Settings'],
+              ['ledger', 'Trade History']
             ] as const).map(([id, label]) => <button key={id} type="button" className={!analysisView && adminWorkspaceTab === 'portfolio' && portfolioWorkspaceTab === id ? 'active' : ''} onClick={() => { setAnalysisView(null); setAdminWorkspaceTab('portfolio'); setPortfolioWorkspaceTab(id); }}>
               {label}
             </button>)}
@@ -6174,7 +6207,7 @@ function AutoTradePage({
           {tab.id === 'strategies' && sidebarSectionOpen.strategies && <div className="execution-sidebar-subnav">
             {(portalView === 'admin' ? [
               ['strategies', 'Strategies'],
-              ['broadcast', 'Broadcast']
+              ['broadcast', 'Signal Channel']
             ] as const : [
               ['strategies', 'Strategies']
             ] as const).map(([id, label]) => <button key={id} type="button" className={!analysisView && adminWorkspaceTab === 'strategies' && strategyWorkspaceTab === id ? 'active' : ''} onClick={() => { setAnalysisView(null); setAdminWorkspaceTab('strategies'); setStrategyWorkspaceTab(id); }}>
@@ -6366,7 +6399,7 @@ function AutoTradePage({
         <div className="execution-workspace-title">
           <div>
             <span>Portfolio</span>
-            <h2>{portfolioWorkspaceTab === 'summary' ? 'Capital Overview' : portfolioWorkspaceTab === 'rules' ? 'Live Auto Rules' : 'Portfolio Ledger'}</h2>
+            <h2>{portfolioWorkspaceTab === 'summary' ? 'Overview' : portfolioWorkspaceTab === 'rules' ? 'Auto-Trade Settings' : 'Trade History'}</h2>
           </div>
           <span className="nav-badge subtle">{portfolioWorkspaceTab === 'summary' ? 'Members' : portfolioWorkspaceTab === 'rules' ? 'Rules' : 'Ledger'}</span>
         </div>
@@ -6646,20 +6679,6 @@ function AutoTradePage({
                 </small>
               </div>}
               <div className="selection-control-card live-rules-panel-card">
-                <span className="field-label-inline"><FieldHint label="Execution Mode" hint="Test sends Binance test orders. Live sends real orders after the active rules pass." /><small className="field-priority">Safety</small></span>
-                <div className="selection-pill-row">
-                  {([
-                    ['test', 'Test'],
-                    ['live', 'Live']
-                  ] as const).map(([value, label]) => <button
-                    key={value}
-                    className={liveExecutionMode === value ? 'active' : ''}
-                    onClick={() => requestExecutionModeChange(value)}
-                    disabled={portalView !== 'admin'}
-                  >
-                    {label}
-                  </button>)}
-                </div>
                 {venueMode === 'spot' && <button
                   type="button"
                   className="danger-action-button"
@@ -7169,8 +7188,7 @@ function AutoTradePage({
                 return <button key={strategy.id} type="button" className={isActive ? 'public-strategy-card active' : 'public-strategy-card'} onClick={() => toggleAdminStrategy(strategy.id)}>
                   <strong>{strategy.name}</strong>
                   <small>{strategyMarketLabel(strategy)}</small>
-                  <small>{metrics?.winRate ?? 0}% WR</small>
-                  <div className="scoreline"><i style={{ width: `${metrics?.winRate ?? 0}%` }} /></div>
+                  <small className={(metrics?.netPct ?? 0) >= 0 ? 'good' : 'bad'}>{`Net from 100 USDT: ${(metrics?.netPct ?? 0) >= 0 ? '+' : ''}${(metrics?.netPct ?? 0).toFixed(2)}%`}</small>
                   <b>{isActive ? 'ON' : 'OFF'}</b>
                 </button>;
               })}
@@ -7179,7 +7197,7 @@ function AutoTradePage({
           {strategyWorkspaceTab === 'broadcast' && <div className="public-ops-bottomline">
             <section className="public-broadcast-card">
               <div className="public-card-copy">
-                <span>Public Channel Broadcast</span>
+                <span>Signal Channel</span>
                 <strong>{telegramConfig.publicChannelChatId || 'No public channel'}</strong>
                 <small>{telegramConfig.publicBotUsername ? `Bot: @${telegramConfig.publicBotUsername}` : 'Bot not configured'}</small>
                 {adminControlMessage && <small className={adminControlMessage.includes('failed') ? 'telegram-inline-message warning' : 'telegram-inline-message success'}>{adminControlMessage}</small>}
@@ -7192,16 +7210,7 @@ function AutoTradePage({
                   Open Channel
                 </button>
               </div>
-            </section>
-            <section className="public-reset-card">
-              <div className="public-card-copy">
-                <span>Dashboard Data</span>
-                <strong>Reset Workspace</strong>
-                <small>Clear signals, notifications, and dashboard totals.</small>
-              </div>
-              <div className="public-card-actions">
-                <button type="button" className="danger" onClick={() => setDashboardResetConfirmOpen(true)}>Reset Dashboard Data</button>
-              </div>
+              <SignalChannelTokenForm configured={Boolean(telegramConfig.publicBotConfigured)} onSaved={() => window.location.reload()} />
             </section>
           </div>}
         </div>

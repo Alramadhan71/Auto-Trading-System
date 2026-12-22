@@ -577,7 +577,9 @@ function stablePortfolioRowId(seed: string) {
   return 900000000 + (Math.abs(hash) % 90000000);
 }
 
-const PUBLIC_TELEGRAM_BOT_TOKEN = (process.env.PUBLIC_TELEGRAM_BOT_TOKEN ?? process.env.TELEGRAM_BOT_TOKEN ?? '').trim();
+let PUBLIC_TELEGRAM_BOT_TOKEN = (process.env.PUBLIC_TELEGRAM_BOT_TOKEN ?? process.env.TELEGRAM_BOT_TOKEN ?? '').trim();
+const PUBLIC_TOKEN_FILE = path.join(DATA_DIR, 'telegram-public-token.txt');
+if (!PUBLIC_TELEGRAM_BOT_TOKEN && fs.existsSync(PUBLIC_TOKEN_FILE)) PUBLIC_TELEGRAM_BOT_TOKEN = fs.readFileSync(PUBLIC_TOKEN_FILE, 'utf8').trim();
 const PUBLIC_TELEGRAM_CHAT_ID = (process.env.PUBLIC_TELEGRAM_CHAT_ID ?? process.env.TELEGRAM_CHAT_ID ?? '@Autotradingbot71').trim();
 const PUBLIC_TELEGRAM_BOT_USERNAME = (process.env.PUBLIC_TELEGRAM_BOT_USERNAME ?? 'Autotradingbot71').trim();
 const PUBLIC_TELEGRAM_INVITE_URL = (process.env.PUBLIC_TELEGRAM_INVITE_URL ?? '').trim();
@@ -4412,10 +4414,10 @@ function loadState() {
     selectedStrategies = new Set(strategies.map(strategy => strategy.id));
     repairedState = true;
   }
-  selectedTimeframes = new Set(DEFAULT_SELECTED_TIMEFRAMES);
-  if (!Array.isArray(data.selectedTimeframes) || data.selectedTimeframes.length !== DEFAULT_SELECTED_TIMEFRAMES.length) {
-    repairedState = true;
-  }
+  const savedTimeframes = Array.isArray(data.selectedTimeframes)
+    ? data.selectedTimeframes.filter((tf: string) => SUPPORTED_TIMEFRAMES.includes(tf as Timeframe))
+    : [];
+  selectedTimeframes = new Set<Timeframe>(savedTimeframes.length > 0 ? savedTimeframes : DEFAULT_SELECTED_TIMEFRAMES);
   const normalizedExitModes = Array.isArray(data.selectedExitModes)
     ? data.selectedExitModes.map((mode: string) => normalizeExitMode(mode)).filter((mode): mode is ExitMode => Boolean(mode))
     : [];
@@ -5268,7 +5270,7 @@ function priceActionBias(candles: Candle[]) {
   return 0;
 }
 
-const SCALP_TIMEFRAMES: ReadonlySet<Timeframe> = new Set<Timeframe>(['1m', '5m']);
+const SCALP_TIMEFRAMES: ReadonlySet<Timeframe> = new Set<Timeframe>(['1m', '5m', '10m', '15m', '1h', '2h', '4h', '1d']);
 
 function emaValues(candles: Candle[], period: number): number[] {
   const k = 2 / (period + 1);
@@ -8309,7 +8311,10 @@ app.get('/api/chart', async (req, res) => {
 app.get('/api/strategies', (_req, res) => res.json({ strategies, selected: [...selectedStrategies], timeframes: [...selectedTimeframes], exitModes: [...selectedExitModes], marketScope: selectedMarketScope }));
 app.post('/api/strategies/select', requireAdmin, (req, res) => {
   selectedStrategies = new Set((req.body.strategyIds ?? []).filter((id: string) => strategies.some(s => s.id === id)));
-  selectedTimeframes = new Set(DEFAULT_SELECTED_TIMEFRAMES);
+  if (Array.isArray(req.body.timeframes)) {
+    const requestedTimeframes = req.body.timeframes.filter((tf: string) => SUPPORTED_TIMEFRAMES.includes(tf as Timeframe)) as Timeframe[];
+    selectedTimeframes = new Set<Timeframe>(requestedTimeframes.length > 0 ? requestedTimeframes : DEFAULT_SELECTED_TIMEFRAMES);
+  }
   selectedMarketScope = req.body.marketScope === 'spot' || req.body.marketScope === 'futures' || req.body.marketScope === 'all' ? req.body.marketScope : selectedMarketScope;
   const requestedExitModes = Array.isArray(req.body.exitModes) ? req.body.exitModes : [req.body.exitMode].filter(Boolean);
   const normalizedExitModes = requestedExitModes
@@ -8869,6 +8874,17 @@ app.get('/api/telegram/config', requireAuth, (_req, res) => {
     privateBotUsername: PRIVATE_TELEGRAM_BOT_USERNAME,
     privateBotConfigured: Boolean(PRIVATE_TELEGRAM_BOT_TOKEN && PRIVATE_TELEGRAM_BOT_USERNAME)
   });
+});
+app.post('/api/telegram/public-token', requireAdmin, (req, res) => {
+  const token = String(req.body?.token ?? '').trim();
+  if (!/^\d+:[A-Za-z0-9_-]{20,}$/.test(token)) {
+    res.status(400).json({ ok: false, message: 'Invalid bot token format.' });
+    return;
+  }
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(PUBLIC_TOKEN_FILE, token, { mode: 0o600 });
+  PUBLIC_TELEGRAM_BOT_TOKEN = token;
+  res.json({ ok: true, publicBotConfigured: true });
 });
 app.post('/api/telegram/public-channel', requireAdmin, async (req, res) => {
   telegramRuntimeSettings.publicChannelEnabled = req.body?.enabled !== false;
