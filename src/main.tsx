@@ -1730,6 +1730,7 @@ function getTradeChartLevels(trade: TradeChartTrade) {
 }
 
 const timeframeSeconds: Record<Timeframe, number> = {
+  '1m': 60,
   '5m': 5 * 60,
   '10m': 10 * 60,
   '15m': 15 * 60,
