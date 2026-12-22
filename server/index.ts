@@ -9031,6 +9031,7 @@ type BacktestTrade = {
 
 type BacktestSummary = {
   trades: number;
+  returnPct: number;
   winRate: number;
   avgWinPct: number;
   avgLossPct: number;
@@ -9056,14 +9057,18 @@ function summarizeBacktestTrades(trades: BacktestTrade[]): BacktestSummary {
     if (peak > 0) maxDrawdownPct = Math.max(maxDrawdownPct, (peak - equity) / peak * 100);
   }
   const count = trades.length;
+  // Compounded: the whole 100 USDT is used in each trade in sequence, so -5% on 100 USDT means 5 USDT lost.
+  let capital = 100;
+  for (const trade of trades) capital *= 1 + trade.netPct / 100;
   return {
     trades: count,
+    returnPct: capital / 100 * 100 - 100,
     winRate: count ? wins.length / count * 100 : 0,
     avgWinPct: wins.length ? total(wins, trade => trade.netPct) / wins.length : 0,
     avgLossPct: losses.length ? total(losses, trade => trade.netPct) / losses.length : 0,
     expectancyPct: count ? total(trades, trade => trade.netPct) / count : 0,
     profitFactor: grossLossUsdt > 0 ? grossWinUsdt / grossLossUsdt : null,
-    netPnlUsdt: total(trades, trade => trade.netPct) / 100 * BACKTEST_NOTIONAL_USDT,
+    netPnlUsdt: capital - 100,
     maxDrawdownPct,
     avgR: count ? total(trades, trade => trade.rMultiple) / count : 0
   };

@@ -24236,8 +24236,19 @@ body,
 .backtest-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; align-items: end; }
 .backtest-form label { display: grid; gap: 4px; font-size: 12px; color: var(--soft-text); }
 .backtest-form input, .backtest-form select { min-height: 36px; padding: 0 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-strong); color: var(--text); font: inherit; }
-.backtest-actions { display: flex; gap: 8px; flex-wrap: wrap; }
-.backtest-actions button { min-height: 36px; padding: 0 14px; border-radius: 10px; font-weight: 800; }
+.backtest-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.backtest-btn { flex: 1 1 220px; min-height: 44px; padding: 0 18px; border-radius: 12px; border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--border)); background: color-mix(in srgb, var(--accent) 16%, var(--panel)); color: var(--text); font-weight: 800; font-size: 14px; cursor: pointer; }
+.backtest-btn.secondary { background: var(--panel-strong); border-color: var(--border); }
+.backtest-btn:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 26%, var(--panel)); }
+.backtest-btn:disabled { opacity: .5; cursor: not-allowed; }
+.backtest-days input::-webkit-outer-spin-button, .backtest-days input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.backtest-days input { -moz-appearance: textfield; appearance: textfield; }
+.backtest-symbol { position: relative; }
+.backtest-symbol-input { width: 100%; }
+.backtest-symbol-list { position: absolute; z-index: 20; top: 100%; inset-inline: 0; max-height: 260px; overflow: auto; margin-top: 4px; padding: 4px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-strong); box-shadow: 0 12px 30px rgba(0, 0, 0, .35); }
+.backtest-symbol-list button { display: block; width: 100%; padding: 7px 10px; border: 0; border-radius: 8px; background: transparent; color: var(--text); text-align: start; font-weight: 700; cursor: pointer; }
+.backtest-symbol-list button:hover, .backtest-symbol-list button.active { background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.backtest-symbol-list p { margin: 6px 10px; font-size: 12px; color: var(--soft-text); }
 .backtest-progress { position: relative; height: 26px; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--panel-strong); }
 .backtest-progress > div { height: 100%; background: color-mix(in srgb, var(--accent) 45%, transparent); transition: width .3s; }
 .backtest-progress > span { position: absolute; inset: 0; display: grid; place-items: center; font-size: 12px; font-weight: 800; }
