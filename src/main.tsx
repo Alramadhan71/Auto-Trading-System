@@ -3764,6 +3764,42 @@ function BacktestCompareTable({ results }: { results: BacktestResultView[] }) {
   </table>;
 }
 
+function CreateAccountPanel() {
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [role, setRole] = useState<'admin' | 'user'>('admin');
+  const [message, setMessage] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const submit = async () => {
+    setMessage(null);
+    setBusy(true);
+    try {
+      await api('/api/admin/accounts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: username.trim(), password, role })
+      });
+      setMessage({ tone: 'good', text: `Created ${role === 'admin' ? 'sub-admin' : 'user'} "${username.trim()}".` });
+      setUsername('');
+      setPassword('');
+    } catch (err) {
+      setMessage({ tone: 'bad', text: err instanceof Error ? err.message : 'Could not create the account.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <section className="panel create-account-panel">
+    <div className="section-title compact"><h2>Create Account</h2><p>Create a sub-admin or a user account. It is approved immediately.</p></div>
+    <div className="create-account-form">
+      <label className="ledger-option-field"><span>Username</span><input value={username} onChange={event => setUsername(event.target.value)} autoComplete="off" /></label>
+      <label className="ledger-option-field"><span>Password</span><input type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="new-password" /></label>
+      <LedgerOptionDropdown label="Role" value={role} options={[{ value: 'admin', label: 'Sub-admin' }, { value: 'user', label: 'User' }]} onChange={setRole} />
+      <button type="button" className="backtest-btn" onClick={submit} disabled={busy || !username.trim() || !password}>Create account</button>
+    </div>
+    {message && <p className={message.tone === 'good' ? 'good' : 'bad'} role="status">{message.text}</p>}
+  </section>;
+}
+
 function BacktestPanel() {
   const [strategies, setStrategies] = useState<{ id: string; name: string }[]>([]);
   const [catalog, setCatalog] = useState<{ spot: string[]; futures: string[] }>({ spot: [], futures: [] });
@@ -7154,6 +7190,7 @@ function AutoTradePage({
           </div>
         </div>
         <>
+        {adminWorkspaceTab === 'users' && <CreateAccountPanel />}
         {adminWorkspaceTab === 'settings' && settingsWorkspaceTab === 'binance' && autoMode === 'live' && <section className="binance-connect-panel admin-binance-panel">
           <div className="binance-admin-head">
             <div>

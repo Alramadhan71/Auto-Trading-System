@@ -964,11 +964,11 @@ app.post('/api/auth/login', rateLimit('auth-login', { windowMs: 15 * 60 * 1000, 
   const login = String(req.body?.username ?? '').trim().toLowerCase();
   const password = String(req.body?.password ?? '');
   // Role is decided by the account itself: one login form for users and admins.
-  const matches = authUsers.filter(item =>
+  const matches = login ? authUsers.filter(item =>
     item.username.toLowerCase() === login
     || item.email.toLowerCase() === login
     || item.name.toLowerCase() === login
-  );
+  ) : [];
   const user = matches.find(item => item.enabled && item.status === 'approved' && verifyPassword(password, item.passwordHash));
   if (!user) {
     res.status(401).json({ ok: false, message: 'Invalid credentials or account is not approved.' });
@@ -1015,6 +1015,45 @@ app.post('/api/auth/register', rateLimit('auth-register', { windowMs: 15 * 60 * 
     enabled: true,
     telegramNotificationsEnabled: true,
     createdAt: Date.now()
+  };
+  authUsers.unshift(user);
+  saveAuthUsers();
+  res.json({ ok: true, user: publicUser(user) });
+});
+
+// Admin creates a sub-admin or user account directly (already approved).
+app.post('/api/admin/accounts', requireAdmin, (req, res) => {
+  const username = String(req.body?.username ?? '').trim();
+  const password = String(req.body?.password ?? '');
+  const role: 'admin' | 'user' = req.body?.role === 'admin' ? 'admin' : 'user';
+  if (!username || !password) {
+    res.status(400).json({ ok: false, message: 'Username and password are required.' });
+    return;
+  }
+  const lower = username.toLowerCase();
+  if (authUsers.some(item => item.username.toLowerCase() === lower || item.name.toLowerCase() === lower || item.email.toLowerCase() === lower)) {
+    res.status(409).json({ ok: false, message: 'This username is already in use.' });
+    return;
+  }
+  const policyError = passwordPolicyError(password);
+  if (policyError) {
+    res.status(400).json({ ok: false, message: policyError });
+    return;
+  }
+  const user: AuthUser = {
+    id: nextAuthUserId(),
+    role,
+    username,
+    name: username,
+    email: '',
+    telegram: '',
+    phone: '',
+    passwordHash: hashPassword(password),
+    status: 'approved',
+    enabled: true,
+    telegramNotificationsEnabled: true,
+    createdAt: Date.now(),
+    approvedAt: Date.now()
   };
   authUsers.unshift(user);
   saveAuthUsers();
