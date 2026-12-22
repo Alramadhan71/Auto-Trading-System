@@ -3831,7 +3831,7 @@ function BacktestPanel() {
       <BacktestSymbolPicker value={symbol} options={symbolOptions} onChange={setSymbol} />
       <LedgerOptionDropdown label="Market" value={market} options={[{ value: 'spot', label: 'Spot' }, { value: 'futures', label: 'Futures' }]} onChange={setMarket} />
       <LedgerOptionDropdown label="Timeframe" value={timeframe} options={BACKTEST_TIMEFRAMES.map(item => ({ value: item, label: item }))} onChange={setTimeframe} />
-      <LedgerOptionDropdown label="Strategy" value={strategyId} options={strategies.map(item => ({ value: item.id, label: item.name }))} onChange={setStrategyId} />
+      <LedgerOptionDropdown label="Strategy" value={strategyId} options={strategies.length ? strategies.map(item => ({ value: item.id, label: item.name })) : [{ value: '', label: 'Loading strategies...' }]} onChange={setStrategyId} />
       <label className="ledger-option-field backtest-days"><span>Days (max 730)</span><input type="number" inputMode="numeric" min={7} max={730} value={days} onChange={event => setDays(Number(event.target.value))} /></label>
     </div>
     <div className="backtest-actions">
