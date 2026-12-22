@@ -6139,7 +6139,7 @@ function AutoTradePage({
         <div className="execution-sidebar-section management-section">
           <span>Management</span>
         </div>
-        {visibleExecutionTabs.map(tab => <div key={tab.id} className={adminWorkspaceTab === tab.id ? 'execution-sidebar-group active' : 'execution-sidebar-group'}>
+        {visibleExecutionTabs.map(tab => <div key={tab.id} className={!analysisView && adminWorkspaceTab === tab.id ? 'execution-sidebar-group active' : 'execution-sidebar-group'}>
           <button
             type="button"
             className="execution-sidebar-main"
@@ -6167,7 +6167,7 @@ function AutoTradePage({
               ['summary', 'Summary'],
               ['rules', 'Rules'],
               ['ledger', 'Ledger']
-            ] as const).map(([id, label]) => <button key={id} type="button" className={adminWorkspaceTab === 'portfolio' && portfolioWorkspaceTab === id ? 'active' : ''} onClick={() => { setAnalysisView(null); setAdminWorkspaceTab('portfolio'); setPortfolioWorkspaceTab(id); }}>
+            ] as const).map(([id, label]) => <button key={id} type="button" className={!analysisView && adminWorkspaceTab === 'portfolio' && portfolioWorkspaceTab === id ? 'active' : ''} onClick={() => { setAnalysisView(null); setAdminWorkspaceTab('portfolio'); setPortfolioWorkspaceTab(id); }}>
               {label}
             </button>)}
           </div>}
@@ -6177,7 +6177,7 @@ function AutoTradePage({
               ['broadcast', 'Broadcast']
             ] as const : [
               ['strategies', 'Strategies']
-            ] as const).map(([id, label]) => <button key={id} type="button" className={adminWorkspaceTab === 'strategies' && strategyWorkspaceTab === id ? 'active' : ''} onClick={() => { setAnalysisView(null); setAdminWorkspaceTab('strategies'); setStrategyWorkspaceTab(id); }}>
+            ] as const).map(([id, label]) => <button key={id} type="button" className={!analysisView && adminWorkspaceTab === 'strategies' && strategyWorkspaceTab === id ? 'active' : ''} onClick={() => { setAnalysisView(null); setAdminWorkspaceTab('strategies'); setStrategyWorkspaceTab(id); }}>
               {label}
             </button>)}
           </div>}
@@ -6187,7 +6187,7 @@ function AutoTradePage({
               ['access', 'Access']
             ] as const : [
               ['access', 'Access']
-            ] as const).map(([id, label]) => <button key={id} type="button" className={adminWorkspaceTab === 'settings' && settingsWorkspaceTab === id ? 'active' : ''} onClick={() => { setAnalysisView(null); setAdminWorkspaceTab('settings'); setSettingsWorkspaceTab(id); }}>
+            ] as const).map(([id, label]) => <button key={id} type="button" className={!analysisView && adminWorkspaceTab === 'settings' && settingsWorkspaceTab === id ? 'active' : ''} onClick={() => { setAnalysisView(null); setAdminWorkspaceTab('settings'); setSettingsWorkspaceTab(id); }}>
               {label}
             </button>)}
           </div>}
