@@ -7,7 +7,7 @@ import { CandlestickSeries, createChart, LineStyle, type CandlestickData, type I
 import './styles.css';
 
 type Risk = 'medium' | 'high';
-type Timeframe = '5m' | '10m' | '15m' | '1h' | '2h' | '4h' | '1d';
+type Timeframe = '1m' | '5m' | '10m' | '15m' | '1h' | '2h' | '4h' | '1d';
 type Side = 'LONG' | 'SHORT';
 type ExitMode = 'strategy-defined' | 'balanced' | 'quick' | 'extended';
 type TradeSetupType = 'compression-breakout' | 'liquidity-sweep-reversal' | 'vwap-reclaim' | 'trend-pullback' | 'momentum-ignition';
@@ -582,7 +582,7 @@ const defaultLiveRuleToggles: LiveRulesPayload['ruleToggles'] = {
 };
 
 type TradingVenue = MarketMode;
-const allTimeframes: Timeframe[] = ['5m', '10m', '15m', '1h', '2h', '4h', '1d'];
+const allTimeframes: Timeframe[] = ['1m', '5m', '10m', '15m', '1h', '2h', '4h', '1d'];
 const defaultSelectedTimeframes: Timeframe[] = allTimeframes;
 const defaultScanProgress: ScanProgress = {
   running: false,
@@ -4436,11 +4436,17 @@ function AutoTradePage({
       setAdminControlMessage(enabled ? 'All strategies, both venues, and all timeframes enabled.' : 'All strategies disabled and filters reset.');
     }).catch(() => setAdminControlMessage('Bulk strategy update failed.'));
   };
-  // One timeframe at a time: strategies only produce trades on the selected timeframe.
+  // Strategies only produce trades on the selected timeframes. At least one must stay selected.
   const toggleAdminTimeframe = (timeframe: Timeframe) => {
-    const nextTimeframes = new Set<Timeframe>([timeframe]);
+    const nextTimeframes = new Set<Timeframe>(timeframes);
+    if (nextTimeframes.has(timeframe)) {
+      if (nextTimeframes.size === 1) return;
+      nextTimeframes.delete(timeframe);
+    } else {
+      nextTimeframes.add(timeframe);
+    }
     saveSelection(selected, nextTimeframes, undefined, strategyMarketScope).then(() => {
-      setAdminControlMessage(`Timeframe set to ${timeframe}.`);
+      setAdminControlMessage(`Timeframes updated: ${allTimeframes.filter(item => nextTimeframes.has(item)).join(' / ')}.`);
     }).catch(() => setAdminControlMessage('Timeframe update failed.'));
   };
   const updateStrategyMarketScope = (scope: StrategyMarketScope) => {
