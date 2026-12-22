@@ -24296,7 +24296,7 @@ body,
 .users-create-fields .password-field input { flex: 1; }
 .users-create-fields .password-field button { min-height: 42px; min-width: 42px; border-radius: 10px; border: 1px solid rgba(148, 163, 184, .25); background: #0b1220; color: #cbd5e1; cursor: pointer; }
 .users-create-submit { min-height: 44px; border: 0; border-radius: 10px; background: linear-gradient(90deg, #16a34a, #22c55e); color: #052e16; font-weight: 700; cursor: pointer; }
-.users-create-submit:disabled { opacity: .5; cursor: not-allowed; }
+.users-create-submit:disabled { background: #1e293b; color: #64748b; cursor: not-allowed; }
 .users-message { margin: 0; font-size: .85rem; }
 .users-message.good { color: #4ade80; }
 .users-message.bad { color: #f87171; }
