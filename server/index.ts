@@ -4522,14 +4522,17 @@ function loadState() {
   if (repairedState) saveState();
 }
 
-function saveState() {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
+const STATE_SAVE_DEBOUNCE_MS = 1500;
+const STATE_SAVE_SLICE = 200;
+let stateSaveTimer: NodeJS.Timeout | null = null;
+let stateSaveRunning = false;
+let stateSaveQueued = false;
+
+function buildStatePayload() {
   const signalRetentionStart = Date.now() - SIGNAL_RETENTION_MS;
-  const retainedSignals = signals.filter(signal => signal.openedAt >= signalRetentionStart);
-  const retainedExecutionSignals = executionSignals.filter(signal => signal.openedAt >= signalRetentionStart);
-  fs.writeFileSync(STATE_FILE, JSON.stringify({
-    signals: retainedSignals,
-    executionSignals: retainedExecutionSignals,
+  return {
+    signals: signals.filter(signal => signal.openedAt >= signalRetentionStart),
+    executionSignals: executionSignals.filter(signal => signal.openedAt >= signalRetentionStart),
     notifications: notifications.slice(0, 200),
     nextSignalId,
     selectedStrategies: [...selectedStrategies],
@@ -4539,8 +4542,93 @@ function saveState() {
     liveExecutionRules,
     ledgerSimulationSettings,
     telegramRuntimeSettings
-  }, null, 2));
+  };
 }
+
+function stateTempFile() {
+  return `${STATE_FILE}.${process.pid}.${Date.now()}.tmp`;
+}
+
+// Writes the state in slices straight to the temp file and yields between slices,
+// so no single step builds the whole document in memory or blocks HTTP requests.
+async function writeStateFileAsync() {
+  const entries = Object.entries(buildStatePayload());
+  await fs.promises.mkdir(DATA_DIR, { recursive: true });
+  const tmp = stateTempFile();
+  const handle = await fs.promises.open(tmp, 'w');
+  try {
+    await handle.write('{');
+    for (let e = 0; e < entries.length; e++) {
+      const [key, value] = entries[e];
+      await handle.write(`${e > 0 ? ',' : ''}${JSON.stringify(key)}:`);
+      if (Array.isArray(value) && value.length > STATE_SAVE_SLICE) {
+        await handle.write('[');
+        for (let i = 0; i < value.length; i += STATE_SAVE_SLICE) {
+          const chunk = value.slice(i, i + STATE_SAVE_SLICE).map(item => JSON.stringify(item)).join(',');
+          await handle.write(i > 0 ? `,${chunk}` : chunk);
+          await new Promise<void>(resolve => setImmediate(resolve));
+        }
+        await handle.write(']');
+      } else {
+        await handle.write(JSON.stringify(value));
+      }
+    }
+    await handle.write('}');
+  } finally {
+    await handle.close();
+  }
+  await fs.promises.rename(tmp, STATE_FILE);
+}
+
+async function flushStateQueue() {
+  if (stateSaveRunning) return;
+  stateSaveRunning = true;
+  try {
+    while (stateSaveQueued) {
+      stateSaveQueued = false;
+      await writeStateFileAsync();
+    }
+  } catch (error) {
+    console.error('[state] save failed:', error);
+  } finally {
+    stateSaveRunning = false;
+  }
+}
+
+// Called after every state change. A burst of changes is written once, shortly after the last one.
+function saveState() {
+  stateSaveQueued = true;
+  if (stateSaveTimer) return;
+  stateSaveTimer = setTimeout(() => {
+    stateSaveTimer = null;
+    void flushStateQueue();
+  }, STATE_SAVE_DEBOUNCE_MS);
+}
+
+// Synchronous final save so the last changes survive a restart or redeploy.
+function saveStateOnShutdown() {
+  if (stateSaveTimer) {
+    clearTimeout(stateSaveTimer);
+    stateSaveTimer = null;
+  }
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmp = stateTempFile();
+    fs.writeFileSync(tmp, JSON.stringify(buildStatePayload()));
+    fs.renameSync(tmp, STATE_FILE);
+  } catch (error) {
+    console.error('[state] shutdown save failed:', error);
+  }
+}
+
+process.once('SIGTERM', () => {
+  saveStateOnShutdown();
+  process.exit(0);
+});
+process.once('SIGINT', () => {
+  saveStateOnShutdown();
+  process.exit(0);
+});
 
 function invalidateComputedCaches() {
   dashboardCacheDirty = true;

@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Activity, AlertCircle, ArrowDownRight, ArrowUpRight, BarChart3, Bell, Bot, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ExternalLink, Eye, EyeOff, Flame, FlaskConical, Gauge, Globe2, Home, KeyRound, Landmark, LogIn, LogOut, Moon, Newspaper, Search, Send, ShieldAlert, Sparkles, Sun, Target, TrendingUp, UserCog, Users, Wallet } from 'lucide-react';
@@ -751,8 +752,8 @@ const simulationExperiments: { id: SimulationExperimentId; name: string; methodo
 ];
 
 const simulationNavItems: { id: SimulationViewId; name: string }[] = [
-  { id: 'all-strategies', name: 'Unfiltered Trades' },
-  { id: 'compare', name: 'Benchmark' },
+  { id: 'all-strategies', name: 'Trade History' },
+  { id: 'compare', name: 'Performance' },
   ...simulationExperiments
 ];
 
@@ -798,10 +799,10 @@ function FeedStatusBadge({ label, at }: { label: string; at: number | null }) {
     const id = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(id);
   }, []);
-  if (at === null) return <span className="feed-badge stale">{label}: no feed</span>;
+  if (at === null) return <span className="nav-badge subtle" title={`${label} feed not connected`}>{label} · No feed</span>;
   const ageMs = now - at;
   const live = ageMs < 2000;
-  return <span className={`feed-badge ${live ? 'live' : 'stale'}`}>{label}: {live ? 'live' : 'stale'} · {(ageMs / 1000).toFixed(1)}s</span>;
+  return <span className={`nav-badge ${live ? 'glow' : 'subtle'}`} title={`Last update ${(ageMs / 1000).toFixed(1)}s ago`}>{label} · {live ? 'Live' : 'Stale'}</span>;
 }
 
 const tradeSearchMatches = (signal: Pick<Signal, 'id' | 'symbol' | 'strategyName'>, query: string) => {
@@ -1496,7 +1497,7 @@ function App() {
           onLogout={handleAppLogout}
           logoutBusy={logoutBusy}
         />}
-        {page === 'auto-trade' && <AutoTradePage signals={deferredExecutionSignals} strategies={strategies} strategyMarketScope={strategyMarketScope} tickers={tickers} futuresTickers={futuresTickers} selected={selected} timeframes={timeframes} saveSelection={saveSelection} logoutSignal={logoutSignal} logoutBusy={logoutBusy} marketLabel={marketLabel} initialPortalView={autoTradePortalView} onMarketHome={() => navigateToPage('home')} onDashboard={() => navigateToPage('dashboard')} onLogout={handleAppLogout} onAuthChange={setAppSessionUser} onLoginSuccess={enterDashboardAfterLogin} onPortalViewChange={setAutoTradePortalView} />}
+        {page === 'auto-trade' && <AutoTradePage analysisStats={deferredStats} analysisNotifications={deferredNotifications} signals={deferredExecutionSignals} strategies={strategies} strategyMarketScope={strategyMarketScope} tickers={tickers} futuresTickers={futuresTickers} selected={selected} timeframes={timeframes} saveSelection={saveSelection} logoutSignal={logoutSignal} logoutBusy={logoutBusy} marketLabel={marketLabel} initialPortalView={autoTradePortalView} onMarketHome={() => navigateToPage('home')} onDashboard={() => navigateToPage('dashboard')} onLogout={handleAppLogout} onAuthChange={setAppSessionUser} onLoginSuccess={enterDashboardAfterLogin} onPortalViewChange={setAutoTradePortalView} />}
       </main>
       <ToastStack notifications={toasts} onDismiss={(id) => setToasts(prev => prev.filter(item => item.id !== id))} signals={deferredSignals} />
       {chartOpen && <SymbolChartPanel
@@ -1594,13 +1595,15 @@ function NotificationsPanel({
 }) {
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [clearBusy, setClearBusy] = useState(false);
+  const [clearError, setClearError] = useState('');
   const clearAllNotifications = async () => {
     setClearBusy(true);
+    setClearError('');
     try {
       await api('/api/notifications/clear', { method: 'POST' });
       setConfirmClearOpen(false);
-    } catch {
-      window.alert('Could not delete notifications. Please try again.');
+    } catch (error) {
+      setClearError(error instanceof Error && error.message ? error.message : 'Could not delete notifications. Please try again.');
     } finally {
       setClearBusy(false);
     }
@@ -1609,7 +1612,7 @@ function NotificationsPanel({
   return <section id="dashboard-notifications" className="panel dashboard-notifications-panel">
     <div className="section-title"><h2>Notifications</h2><p>Trade entries and exits.</p></div>
     <button type="button" className="danger notifications-clear-button" disabled={notifications.length === 0} onClick={() => setConfirmClearOpen(true)}>Delete all</button>
-    {confirmClearOpen && <div className="theme-overlay" role="dialog" aria-modal="true">
+    {confirmClearOpen && createPortal(<div className="theme-overlay" role="dialog" aria-modal="true">
       <div className="theme-modal confirm-modal">
         <header>
           <div>
@@ -1624,8 +1627,9 @@ function NotificationsPanel({
           <button type="button" className="ghost" onClick={() => setConfirmClearOpen(false)} disabled={clearBusy}>Cancel</button>
           <button type="button" className="danger" onClick={clearAllNotifications} disabled={clearBusy}>{clearBusy ? 'Deleting...' : 'Yes, Delete'}</button>
         </div>
+        {clearError && <p className="notifications-clear-error">{clearError}</p>}
       </div>
-    </div>}
+    </div>, document.body)}
     <div className="notifications">
       {notifications.map(n => {
         const side = extractSide(n.message) ?? signalSideById.get(extractSignalId(n.title));
@@ -3665,6 +3669,28 @@ function SidebarAvatarCropper({ editor }: { editor: ReturnType<typeof useSidebar
   </div>;
 }
 
+function AnalysisPanel({ view, stats, signals, tickers, futuresTickers, notifications, selected }: { view: 'performance' | 'notifications'; stats: Stat[]; signals: Signal[]; tickers: Map<string, Ticker>; futuresTickers: Map<string, Ticker>; notifications: Notification[]; selected: Set<string> }) {
+  const [commandRange, setCommandRange] = useState<PerformanceRange>('24h');
+  const [customFrom, setCustomFrom] = useState(() => toDateInput(Date.now() - 7 * 24 * 60 * 60 * 1000));
+  const [customTo, setCustomTo] = useState(() => toDateInput(Date.now()));
+  return <PerformanceChart
+    stats={stats}
+    signals={signals}
+    tickers={tickers}
+    futuresTickers={futuresTickers}
+    notifications={notifications}
+    commandRange={commandRange}
+    onCommandRangeChange={setCommandRange}
+    commandCustomFrom={customFrom}
+    commandCustomTo={customTo}
+    onCommandCustomFromChange={setCustomFrom}
+    onCommandCustomToChange={setCustomTo}
+    selected={selected}
+    dashboardView={view}
+    simulationLedgerId="all-strategies"
+  />;
+}
+
 function AutoTradePage({
   signals,
   strategies,
@@ -3683,6 +3709,8 @@ function AutoTradePage({
   onAuthChange,
   onLoginSuccess,
   onPortalViewChange,
+  analysisStats,
+  analysisNotifications,
   initialPortalView = 'login'
 }: {
   signals: Signal[];
@@ -3702,10 +3730,13 @@ function AutoTradePage({
   onAuthChange?: (user: AuthSessionUser | null) => void;
   onLoginSuccess?: (user: AuthSessionUser) => void;
   onPortalViewChange?: (view: 'login' | 'user' | 'admin') => void;
+  analysisStats: Stat[];
+  analysisNotifications: Notification[];
   initialPortalView?: 'login' | 'user' | 'admin';
 }) {
   const [portalView, setPortalView] = useState<'login' | 'user' | 'admin'>(initialPortalView);
   const [adminWorkspaceTab, setAdminWorkspaceTab] = useState<'portfolio' | 'strategies' | 'users' | 'settings'>('portfolio');
+  const [analysisView, setAnalysisView] = useState<'performance' | 'notifications' | null>(null);
   const [sidebarSectionOpen, setSidebarSectionOpen] = useState<Record<'portfolio' | 'strategies' | 'users' | 'settings', boolean>>({
     portfolio: true,
     strategies: true,
@@ -5871,8 +5902,11 @@ function AutoTradePage({
             type="button"
             className="execution-sidebar-main"
             onClick={() => {
+              if (adminWorkspaceTab === tab.id && sidebarSectionOpen[tab.id]) {
+                setSidebarSectionOpen(prev => ({ ...prev, [tab.id]: false }));
+                return;
+              }
               selectExecutionTab(tab.id);
-              setSidebarSectionOpen(prev => ({ ...prev, [tab.id]: !prev[tab.id] }));
             }}
             aria-expanded={sidebarSectionOpen[tab.id]}
           >
@@ -5916,6 +5950,16 @@ function AutoTradePage({
             </button>)}
           </div>}
         </div>)}
+        <div className={analysisView ? 'execution-sidebar-group active' : 'execution-sidebar-group'}>
+          <button type="button" className="execution-sidebar-main" onClick={() => setAnalysisView(prev => (prev ? null : 'performance'))} aria-expanded={analysisView !== null}>
+            <span className="execution-sidebar-icon" aria-hidden="true"><Activity size={16} /></span>
+            <span className="execution-sidebar-copy"><strong>Analysis</strong></span>
+          </button>
+          <div className="execution-sidebar-subnav">
+            <button type="button" className={analysisView === 'performance' ? 'active' : ''} onClick={() => setAnalysisView('performance')}>Performance</button>
+            <button type="button" className={analysisView === 'notifications' ? 'active' : ''} onClick={() => setAnalysisView('notifications')}>Notifications</button>
+          </div>
+        </div>
         <div className="execution-sidebar-footer">
           <button type="button" className="execution-profile-button" onClick={() => avatarInputRef.current?.click()}>
             <span className="execution-profile-avatar">
@@ -5935,6 +5979,7 @@ function AutoTradePage({
       </aside>
 
       <main className="execution-workspace-main">
+        {analysisView && <AnalysisPanel view={analysisView} stats={analysisStats} signals={signals} tickers={tickers} futuresTickers={futuresTickers} notifications={analysisNotifications} selected={selected} />}
       <SidebarAvatarCropper editor={{ avatarInputRef, sidebarAvatar, avatarCropImage, avatarCropZoom, avatarCropOffset, updateSidebarAvatar, closeAvatarCropper, saveCroppedAvatar, startAvatarDrag, moveAvatarDrag, stopAvatarDrag, setAvatarCropZoom, setAvatarCropOffset }} />
 
       <div className="auto-trade-headbar execution-content-header">
@@ -7358,23 +7403,6 @@ function DashboardPage({
             </button>)}
           </div>}
         </div>
-        <div className={['performance', 'notifications'].includes(dashboardWorkspaceTab) ? 'execution-sidebar-group active' : 'execution-sidebar-group'}>
-          <button
-            type="button"
-            className="execution-sidebar-main"
-            onClick={() => setDashboardSidebarOpen(prev => ({ ...prev, analysis: !prev.analysis }))}
-            aria-expanded={dashboardSidebarOpen.analysis}
-          >
-            <span className="execution-sidebar-icon" aria-hidden="true"><Activity size={16} /></span>
-            <span className="execution-sidebar-copy"><strong>Analysis</strong></span>
-            <span className="execution-sidebar-chevron" aria-hidden="true">{dashboardSidebarOpen.analysis ? <ChevronUp size={14} /> : <ChevronDown size={14} />}</span>
-          </button>
-          {dashboardSidebarOpen.analysis && <div className="execution-sidebar-subnav">
-            <button type="button" className={dashboardWorkspaceTab === 'performance' ? 'active' : ''} onClick={() => selectDashboardTab('performance')}>Performance</button>
-            <button type="button" className={dashboardWorkspaceTab === 'notifications' ? 'active' : ''} onClick={() => selectDashboardTab('notifications')}>Notifications</button>
-          </div>
-          }
-        </div>
         <div className="execution-sidebar-footer">
           <button type="button" className="execution-profile-button" onClick={() => avatarEditor.avatarInputRef.current?.click()}>
             <span className="execution-profile-avatar">
@@ -7536,7 +7564,7 @@ function SimulationCompare({ signals, stats, tickers, futuresTickers }: { signal
     return { experiment, rows, pnl: summarizeTradeRowPnl(rows) };
   }), [futuresTickers, signals, strategyRiskMap, tickers]);
   return <section className="simulation-compare-panel">
-    <div className="section-title compact dashboard-section-title"><h2>Demo Trading Benchmark</h2></div>
+    <div className="section-title compact dashboard-section-title"><h2>Performance</h2></div>
     <div className="simulation-compare-grid">
       {experimentSummaries.map(({ experiment, rows, pnl }) => <article key={experiment.id} className="trade-extreme-card simulation-compare-card">
         <span>{experiment.name}</span>

@@ -24216,3 +24216,9 @@ body,
   display: block;
   margin: 0 0 12px auto;
 }
+
+.notifications-clear-error {
+  margin: 10px 0 0;
+  color: var(--danger);
+  font-size: 13px;
+}
