@@ -1061,11 +1061,12 @@ app.post('/api/admin/accounts', requireAdmin, (req, res) => {
 });
 
 app.get('/api/admin/users', requireAdmin, (_req, res) => {
-  res.json({ ok: true, users: authUsers.filter(user => user.role === 'user').map(publicUser) });
+  res.json({ ok: true, users: authUsers.map(publicUser) });
 });
 
 app.patch('/api/admin/users/:id', requireAdmin, (req, res) => {
-  const user = authUsers.find(item => item.id === req.params.id && item.role === 'user');
+  const self = res.locals.user as AuthUser;
+  const user = authUsers.find(item => item.id === String(req.params.id) && item.id !== self.id);
   if (!user) {
     res.status(404).json({ ok: false, message: 'User not found.' });
     return;
@@ -1078,13 +1079,19 @@ app.patch('/api/admin/users/:id', requireAdmin, (req, res) => {
   if (typeof req.body?.enabled === 'boolean') user.enabled = req.body.enabled;
   if (typeof req.body?.telegramNotificationsEnabled === 'boolean') user.telegramNotificationsEnabled = req.body.telegramNotificationsEnabled;
   saveAuthUsers();
-  res.json({ ok: true, users: authUsers.filter(item => item.role === 'user').map(publicUser) });
+  res.json({ ok: true, users: authUsers.map(publicUser) });
 });
 
 app.delete('/api/admin/users/:id', requireAdmin, (req, res) => {
-  authUsers = authUsers.filter(item => item.id !== req.params.id || item.role !== 'user');
+  const self = res.locals.user as AuthUser;
+  const id = String(req.params.id);
+  if (id === self.id) {
+    res.status(400).json({ ok: false, message: 'You cannot delete your own account.' });
+    return;
+  }
+  authUsers = authUsers.filter(item => item.id !== id);
   saveAuthUsers();
-  res.json({ ok: true, users: authUsers.filter(item => item.role === 'user').map(publicUser) });
+  res.json({ ok: true, users: authUsers.map(publicUser) });
 });
 
 app.patch('/api/auth/me', requireAuth, (req, res) => {

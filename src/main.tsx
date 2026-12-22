@@ -272,8 +272,9 @@ type AccessRequest = {
   enabled: boolean;
   approvedAt?: number;
   telegramNotificationsEnabled: boolean;
+  role?: 'admin' | 'user';
 };
-type AuthSessionUser = Omit<AccessRequest, 'id' | 'password'> & {
+type AuthSessionUser =Omit<AccessRequest, 'id' | 'password'> & {
   id: string;
   role: 'admin' | 'user';
 };
@@ -681,7 +682,8 @@ const toAccessRequest = (user: AuthSessionUser): AccessRequest => ({
   status: user.status,
   enabled: user.enabled,
   approvedAt: user.approvedAt,
-  telegramNotificationsEnabled: user.telegramNotificationsEnabled
+  telegramNotificationsEnabled: user.telegramNotificationsEnabled,
+  role: user.role
 });
 
 const fmt = (value: number) => {
@@ -3739,6 +3741,7 @@ function BacktestSingleResult({ result, job }: { result: BacktestResultView; job
   return <div className="backtest-result">
     <div className="backtest-cards">
       <article><span>Trades</span><strong>{s.trades}</strong></article>
+      <article><span>Avg duration</span><strong>{s.trades ? backtestDuration(s.avgBars * job.stepMs) : '-'}</strong></article>
       <article><span>Net result (from 100 USDT)</span><strong className={s.netPnlUsdt >= 0 ? 'good' : 'bad'}>{`${backtestUsd(s.netPnlUsdt)} · ${backtestPct(s.returnPct)}`}</strong></article>
     </div>
     <p className="backtest-note">{`${result.strategyName} · ${job.market === 'futures' ? 'Futures' : 'Spot'} · ${job.timeframe} · last ${job.days} days · Fee ${job.feePct}% per side · Slippage ${job.slippagePct}% per side`}</p>
@@ -3769,6 +3772,7 @@ function CreateAccountPanel() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [role, setRole] = useState<'admin' | 'user'>('admin');
+  const [showPassword, setShowPassword] = useState(false);
   const [message, setMessage] = useState<{ tone: 'good' | 'bad'; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const submit = async () => {
@@ -3789,15 +3793,34 @@ function CreateAccountPanel() {
       setBusy(false);
     }
   };
-  return <section className="panel create-account-panel">
-    <div className="section-title compact"><h2>Create Account</h2><p>Create a sub-admin or a user account. It is approved immediately.</p></div>
-    <div className="create-account-form">
-      <label className="ledger-option-field"><span>Username</span><input value={username} onChange={event => setUsername(event.target.value)} autoComplete="off" /></label>
-      <label className="ledger-option-field"><span>Password</span><input type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="new-password" /></label>
-      <LedgerOptionDropdown label="Role" value={role} options={[{ value: 'admin', label: 'Sub-admin' }, { value: 'user', label: 'User' }]} onChange={setRole} />
-      <button type="button" className="backtest-btn" onClick={submit} disabled={busy || !username.trim() || !password}>Create account</button>
+  return <section className="users-create-card">
+    <header className="users-board-head">
+      <div><h2>Create account</h2><p>Approved immediately. Send the login details to the person yourself.</p></div>
+    </header>
+    <div className="users-role-switch" role="radiogroup" aria-label="Account role">
+      {([
+        ['admin', 'Sub-admin', 'Can manage users and settings'],
+        ['user', 'User', 'Trading workspace, no Users page']
+      ] as const).map(([value, label, hint]) => <button key={value} type="button" role="radio" aria-checked={role === value} className={role === value ? 'active' : ''} onClick={() => setRole(value)}>
+        <strong>{label}</strong>
+        <small>{hint}</small>
+      </button>)}
     </div>
-    {message && <p className={message.tone === 'good' ? 'good' : 'bad'} role="status">{message.text}</p>}
+    <form className="users-create-fields" autoComplete="off" onSubmit={event => { event.preventDefault(); if (username.trim() && password && !busy) submit(); }}>
+      <label>
+        <span>Username</span>
+        <input value={username} onChange={event => setUsername(event.target.value)} placeholder="e.g. ali.trader" autoComplete="off" name="new-username" />
+      </label>
+      <label>
+        <span>Password</span>
+        <div className="password-field">
+          <input type={showPassword ? 'text' : 'password'} value={password} onChange={event => setPassword(event.target.value)} placeholder="Min 8 chars, upper, lower, number, symbol" autoComplete="new-password" name="new-password" />
+          <button type="button" onClick={() => setShowPassword(visible => !visible)} aria-label={showPassword ? 'Hide password' : 'Show password'}>{showPassword ? <EyeOff size={17} /> : <Eye size={17} />}</button>
+        </div>
+      </label>
+      <button type="submit" className="users-create-submit" disabled={busy || !username.trim() || !password}>{busy ? 'Creating...' : 'Create account'}</button>
+    </form>
+    {message && <p className={message.tone === 'good' ? 'users-message good' : 'users-message bad'} role="status">{message.text}</p>}
   </section>;
 }
 
@@ -4128,6 +4151,7 @@ function AutoTradePage({
   const [loginPasswordVisible, setLoginPasswordVisible] = useState(false);
   const [registerPasswordVisible, setRegisterPasswordVisible] = useState(false);
   const [accessFilter, setAccessFilter] = useState<'all' | 'active' | 'pending' | 'pause'>('all');
+  const [userRoleFilter, setUserRoleFilter] = useState<'all' | 'admin' | 'user'>('all');
   const [adminCredentialsOpen, setAdminCredentialsOpen] = useState(false);
   const [adminDraftUsername, setAdminDraftUsername] = useState(adminUsername);
   const [adminDraftEmail, setAdminDraftEmail] = useState(adminEmail);
@@ -5325,6 +5349,8 @@ function AutoTradePage({
   const activeUsers = accessRequests.filter(request => request.status === 'approved');
   const pausedUsers = activeUsers.filter(request => !request.enabled);
   const accessDirectory = accessRequests.filter(request => {
+    if (userRoleFilter === 'admin' && request.role !== 'admin') return false;
+    if (userRoleFilter === 'user' && request.role === 'admin') return false;
     if (accessFilter === 'active') return request.status === 'approved' && request.enabled;
     if (accessFilter === 'pending') return request.status === 'pending';
     if (accessFilter === 'pause') return request.status === 'approved' && !request.enabled;
@@ -5874,6 +5900,7 @@ function AutoTradePage({
     : executionWorkspaceTabs.filter(tab => tab.id !== 'users');
   const publicStrategies = strategies;
   const selectExecutionTab = (tabId: 'portfolio' | 'strategies' | 'users' | 'settings') => {
+    setAnalysisView(null);
     setAdminWorkspaceTab(tabId);
     setSidebarSectionOpen(prev => ({ ...prev, [tabId]: true }));
     if (portalView === 'user' && tabId === 'settings') setSettingsWorkspaceTab('access');
@@ -6140,7 +6167,7 @@ function AutoTradePage({
               ['summary', 'Summary'],
               ['rules', 'Rules'],
               ['ledger', 'Ledger']
-            ] as const).map(([id, label]) => <button key={id} type="button" className={adminWorkspaceTab === 'portfolio' && portfolioWorkspaceTab === id ? 'active' : ''} onClick={() => { setAdminWorkspaceTab('portfolio'); setPortfolioWorkspaceTab(id); }}>
+            ] as const).map(([id, label]) => <button key={id} type="button" className={adminWorkspaceTab === 'portfolio' && portfolioWorkspaceTab === id ? 'active' : ''} onClick={() => { setAnalysisView(null); setAdminWorkspaceTab('portfolio'); setPortfolioWorkspaceTab(id); }}>
               {label}
             </button>)}
           </div>}
@@ -6150,7 +6177,7 @@ function AutoTradePage({
               ['broadcast', 'Broadcast']
             ] as const : [
               ['strategies', 'Strategies']
-            ] as const).map(([id, label]) => <button key={id} type="button" className={adminWorkspaceTab === 'strategies' && strategyWorkspaceTab === id ? 'active' : ''} onClick={() => { setAdminWorkspaceTab('strategies'); setStrategyWorkspaceTab(id); }}>
+            ] as const).map(([id, label]) => <button key={id} type="button" className={adminWorkspaceTab === 'strategies' && strategyWorkspaceTab === id ? 'active' : ''} onClick={() => { setAnalysisView(null); setAdminWorkspaceTab('strategies'); setStrategyWorkspaceTab(id); }}>
               {label}
             </button>)}
           </div>}
@@ -6160,7 +6187,7 @@ function AutoTradePage({
               ['access', 'Access']
             ] as const : [
               ['access', 'Access']
-            ] as const).map(([id, label]) => <button key={id} type="button" className={adminWorkspaceTab === 'settings' && settingsWorkspaceTab === id ? 'active' : ''} onClick={() => { setAdminWorkspaceTab('settings'); setSettingsWorkspaceTab(id); }}>
+            ] as const).map(([id, label]) => <button key={id} type="button" className={adminWorkspaceTab === 'settings' && settingsWorkspaceTab === id ? 'active' : ''} onClick={() => { setAnalysisView(null); setAdminWorkspaceTab('settings'); setSettingsWorkspaceTab(id); }}>
               {label}
             </button>)}
           </div>}
@@ -7191,7 +7218,6 @@ function AutoTradePage({
           </div>
         </div>
         <>
-        {adminWorkspaceTab === 'users' && <CreateAccountPanel />}
         {adminWorkspaceTab === 'settings' && settingsWorkspaceTab === 'binance' && autoMode === 'live' && <section className="binance-connect-panel admin-binance-panel">
           <div className="binance-admin-head">
             <div>
@@ -7270,59 +7296,70 @@ function AutoTradePage({
           </div>
         </section>}
         {adminWorkspaceTab === 'users' && <div className="admin-control-grid">
-          <section className="admin-account-card access-board-card">
-            <strong>User Access</strong>
-            <div className="access-command-strip">
-              <div><span>All</span><b>{accessRequests.length}</b></div>
-              <div><span>Active</span><b>{activeUsers.filter(request => request.enabled).length}</b></div>
-              <div><span>Pending</span><b>{pendingRequests.length}</b></div>
-              <div><span>Pause</span><b>{pausedUsers.length}</b></div>
-            </div>
-            <div className="access-directory-toolbar">
-              <div className="access-filter-pills">
-                {(['all', 'active', 'pending', 'pause'] as const).map(filter => <button key={filter} className={accessFilter === filter ? 'active' : ''} onClick={() => setAccessFilter(filter)}>
-                  {filter === 'all' ? 'All' : filter === 'active' ? 'Active' : filter === 'pending' ? 'Pending' : 'Pause'}
-                </button>)}
+          <div className="users-board">
+            <CreateAccountPanel />
+            <section className="users-board-card">
+              <header className="users-board-head">
+                <div><h2>Accounts</h2><p>Every login on this system: sub-admins and users.</p></div>
+                <span className="users-count">{accessRequests.length} total</span>
+              </header>
+              <div className="users-stats">
+                <div><span>Sub-admins</span><b>{accessRequests.filter(request => request.role === 'admin').length}</b></div>
+                <div><span>Users</span><b>{accessRequests.filter(request => request.role !== 'admin').length}</b></div>
+                <div><span>Active</span><b>{activeUsers.filter(request => request.enabled).length}</b></div>
+                <div><span>Pending</span><b>{pendingRequests.length}</b></div>
+                <div><span>Paused</span><b>{pausedUsers.length}</b></div>
               </div>
-              <span>{accessDirectory.length} shown</span>
-            </div>
-            <div className="access-directory">
-              <div className="access-directory-header">
-                <span>ID</span>
-                <span>Username</span>
-                <span>Telegram</span>
-                <span>Phone</span>
-                <span>Status</span>
-                <span>Joined date</span>
-                <span>Duration</span>
-                <span>Actions</span>
+              <div className="users-filters">
+                <div className="access-filter-pills">
+                  {(['all', 'admin', 'user'] as const).map(filter => <button key={filter} className={userRoleFilter === filter ? 'active' : ''} onClick={() => setUserRoleFilter(filter)}>
+                    {filter === 'all' ? 'Everyone' : filter === 'admin' ? 'Sub-admins' : 'Users'}
+                  </button>)}
+                </div>
+                <div className="access-filter-pills">
+                  {(['all', 'active', 'pending', 'pause'] as const).map(filter => <button key={filter} className={accessFilter === filter ? 'active' : ''} onClick={() => setAccessFilter(filter)}>
+                    {filter === 'all' ? 'Any status' : filter === 'active' ? 'Active' : filter === 'pending' ? 'Pending' : 'Paused'}
+                  </button>)}
+                </div>
               </div>
-              <div className="access-directory-body">
-                {accessDirectory.length === 0 && <p className="empty">No users in this filter.</p>}
+              <div className="users-grid">
+                {accessDirectory.length === 0 && <p className="empty">No accounts match these filters.</p>}
                 {accessDirectory.map(request => {
                   const statusLabel = request.status === 'pending' ? 'Pending' : request.status === 'rejected' ? 'Rejected' : request.enabled ? 'Active' : 'Paused';
                   const statusClass = request.status === 'pending' ? 'pending' : request.status === 'rejected' ? 'rejected' : request.enabled ? 'approved' : 'paused';
-                  return <article key={request.id} className="access-directory-row">
-                    <b>{request.userId.replace('USR-', '')}</b>
-                    <strong>{request.username || '-'}</strong>
-                    <span>{request.telegram || '-'}</span>
-                    <span>{request.phone || '-'}</span>
-                    <small className={statusClass}>{statusLabel}</small>
-                    <span>{request.approvedAt ? entryTime(request.approvedAt) : '-'}</span>
-                    <span>{request.approvedAt ? formatDuration(request.approvedAt) : '-'}</span>
-                    <div className="request-actions">
+                  const isSelf = request.username === adminUsername;
+                  return <article key={request.id} className={`user-card ${statusClass}`}>
+                    <div className="user-card-top">
+                      <span className="user-avatar" aria-hidden="true">{(request.username || '?').slice(0, 1).toUpperCase()}</span>
+                      <div className="user-card-name">
+                        <strong>{request.username || '-'}</strong>
+                        <small>{request.userId}</small>
+                      </div>
+                      <span className={`user-role-badge ${request.role === 'admin' ? 'admin' : 'user'}`}>{request.role === 'admin' ? 'Sub-admin' : 'User'}</span>
+                    </div>
+                    <div className="user-card-status">
+                      <span className={`user-status ${statusClass}`}>{statusLabel}</span>
+                      {isSelf && <span className="user-you">You</span>}
+                    </div>
+                    <dl className="user-card-meta">
+                      <div><dt>Telegram</dt><dd>{request.telegram || '-'}</dd></div>
+                      <div><dt>Phone</dt><dd>{request.phone || '-'}</dd></div>
+                      <div><dt>Joined</dt><dd>{request.approvedAt ? entryTime(request.approvedAt) : '-'}</dd></div>
+                      <div><dt>Time active</dt><dd>{request.approvedAt ? formatDuration(request.approvedAt) : '-'}</dd></div>
+                    </dl>
+                    {!isSelf && <div className="user-card-actions">
                       {request.status === 'pending' && <button onClick={() => updateAccessRequest(request.id, 'approved')}>Approve</button>}
                       {request.status === 'pending' && <button className="danger" onClick={() => updateAccessRequest(request.id, 'rejected')}>Reject</button>}
                       {request.status === 'approved' && <button onClick={() => toggleMemberEnabled(request.id)}>{request.enabled ? 'Pause' : 'Activate'}</button>}
-                      {request.status === 'approved' && <button onClick={() => runTelegramLinkTest(request.userId, request.username || request.name, request.telegram)} disabled={telegramActionBusyId === request.userId}>{telegramActionBusyId === request.userId ? 'Checking...' : 'Link/Test Telegram'}</button>}
+                      {request.status === 'approved' && <button onClick={() => runTelegramLinkTest(request.userId, request.username || request.name, request.telegram)} disabled={telegramActionBusyId === request.userId}>{telegramActionBusyId === request.userId ? 'Checking...' : 'Telegram test'}</button>}
                       {request.status === 'approved' && <button className="danger" onClick={() => removeAccessRequest(request.id)}>Remove</button>}
                       {request.status === 'rejected' && <button onClick={() => updateAccessRequest(request.id, 'approved')}>Restore</button>}
-                    </div>
+                    </div>}
                   </article>;
                 })}
               </div>
-            </div>
-          </section>
+            </section>
+          </div>
           {false && <section className="admin-split-panel">
             <div className="admin-split-head">
               <div>

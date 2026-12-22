@@ -24274,3 +24274,65 @@ body,
 .backtest-table th { font-size: 12px; color: var(--soft-text); font-weight: 800; }
 .backtest-table td.good, .backtest-cards strong.good { color: #22c55e; }
 .backtest-table td.bad, .backtest-cards strong.bad { color: #ef4444; }
+
+/* ===== Users page (redesign) ===== */
+.users-board { display: grid; gap: 18px; grid-template-columns: minmax(280px, 360px) minmax(0, 1fr); align-items: start; }
+.users-create-card, .users-board-card { background: linear-gradient(180deg, rgba(20, 28, 42, .96), rgba(12, 18, 30, .96)); border: 1px solid rgba(148, 163, 184, .16); border-radius: 16px; padding: 20px; display: grid; gap: 16px; min-width: 0; }
+.users-create-card { position: sticky; top: 16px; }
+.users-board-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.users-board-head h2 { margin: 0; font-size: 1.1rem; color: #f1f5f9; }
+.users-board-head p { margin: 4px 0 0; color: #94a3b8; font-size: .85rem; line-height: 1.5; }
+.users-count { font-size: .8rem; color: #94a3b8; background: rgba(148, 163, 184, .12); border-radius: 999px; padding: 4px 10px; white-space: nowrap; }
+.users-role-switch { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.users-role-switch button { display: grid; gap: 4px; text-align: start; padding: 12px; border-radius: 12px; border: 1px solid rgba(148, 163, 184, .2); background: rgba(15, 23, 42, .6); color: #cbd5e1; cursor: pointer; }
+.users-role-switch button strong { font-size: .95rem; }
+.users-role-switch button small { color: #94a3b8; font-size: .75rem; line-height: 1.4; }
+.users-role-switch button.active { border-color: #22c55e; background: rgba(34, 197, 94, .12); color: #f8fafc; }
+.users-create-fields { display: grid; gap: 14px; }
+.users-create-fields label { display: grid; gap: 6px; }
+.users-create-fields label > span { font-size: .8rem; color: #94a3b8; font-weight: 600; letter-spacing: .02em; }
+.users-create-fields input { width: 100%; min-height: 42px; border-radius: 10px; border: 1px solid rgba(148, 163, 184, .25); background: #0b1220; color: #f8fafc; padding: 0 12px; box-sizing: border-box; }
+.users-create-fields .password-field { display: flex; align-items: center; gap: 6px; }
+.users-create-fields .password-field input { flex: 1; }
+.users-create-fields .password-field button { min-height: 42px; min-width: 42px; border-radius: 10px; border: 1px solid rgba(148, 163, 184, .25); background: #0b1220; color: #cbd5e1; cursor: pointer; }
+.users-create-submit { min-height: 44px; border: 0; border-radius: 10px; background: linear-gradient(90deg, #16a34a, #22c55e); color: #052e16; font-weight: 700; cursor: pointer; }
+.users-create-submit:disabled { opacity: .5; cursor: not-allowed; }
+.users-message { margin: 0; font-size: .85rem; }
+.users-message.good { color: #4ade80; }
+.users-message.bad { color: #f87171; }
+.users-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
+.users-stats div { background: rgba(15, 23, 42, .7); border: 1px solid rgba(148, 163, 184, .14); border-radius: 12px; padding: 10px 12px; display: grid; gap: 2px; }
+.users-stats span { font-size: .72rem; color: #94a3b8; }
+.users-stats b { font-size: 1.25rem; color: #f8fafc; }
+.users-filters { display: flex; flex-wrap: wrap; gap: 10px; justify-content: space-between; }
+.users-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.users-grid > .empty { grid-column: 1 / -1; color: #94a3b8; }
+.user-card { background: rgba(15, 23, 42, .75); border: 1px solid rgba(148, 163, 184, .16); border-radius: 14px; padding: 14px; display: grid; gap: 12px; min-width: 0; }
+.user-card.pending { border-color: rgba(250, 204, 21, .35); }
+.user-card.paused { border-color: rgba(248, 113, 113, .3); }
+.user-card.rejected { opacity: .7; }
+.user-card-top { display: flex; align-items: center; gap: 10px; }
+.user-avatar { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; background: linear-gradient(135deg, #0ea5e9, #6366f1); color: #fff; font-weight: 700; flex: 0 0 auto; }
+.user-card-name { display: grid; min-width: 0; flex: 1; }
+.user-card-name strong { color: #f8fafc; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-card-name small { color: #64748b; font-size: .72rem; }
+.user-role-badge { font-size: .72rem; font-weight: 700; padding: 4px 9px; border-radius: 999px; white-space: nowrap; }
+.user-role-badge.admin { background: rgba(168, 85, 247, .18); color: #d8b4fe; }
+.user-role-badge.user { background: rgba(56, 189, 248, .16); color: #7dd3fc; }
+.user-card-status { display: flex; align-items: center; gap: 8px; }
+.user-status { font-size: .75rem; font-weight: 700; padding: 3px 9px; border-radius: 999px; }
+.user-status.approved { background: rgba(34, 197, 94, .16); color: #4ade80; }
+.user-status.pending { background: rgba(250, 204, 21, .16); color: #fde047; }
+.user-status.paused { background: rgba(248, 113, 113, .16); color: #fca5a5; }
+.user-status.rejected { background: rgba(148, 163, 184, .16); color: #cbd5e1; }
+.user-you { font-size: .72rem; color: #94a3b8; border: 1px dashed rgba(148, 163, 184, .4); border-radius: 999px; padding: 2px 8px; }
+.user-card-meta { margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; }
+.user-card-meta div { display: grid; gap: 2px; min-width: 0; }
+.user-card-meta dt { font-size: .7rem; color: #64748b; }
+.user-card-meta dd { margin: 0; font-size: .82rem; color: #e2e8f0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-card-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.user-card-actions button { min-height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid rgba(148, 163, 184, .25); background: rgba(30, 41, 59, .8); color: #e2e8f0; font-size: .78rem; cursor: pointer; }
+.user-card-actions button.danger { border-color: rgba(248, 113, 113, .4); color: #fca5a5; }
+.user-card-actions button:disabled { opacity: .5; cursor: wait; }
+@media (max-width: 960px) { .users-board { grid-template-columns: 1fr; } .users-create-card { position: static; } }
+
