@@ -3892,6 +3892,28 @@ function BacktestPanel() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const isRunning = job?.status === 'queued' || job?.status === 'running';
+  const [warm, setWarm] = useState<{ running: boolean; done: number; total: number; failed: number; message: string } | null>(null);
+
+  // Preloads 30 days of candles for all 50 coins and all timeframes, so later runs start quickly.
+  const startPreload = async () => {
+    setError('');
+    try {
+      await api('/api/backtest/warm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ market, days: 30 }) });
+      setWarm({ running: true, done: 0, total: 0, failed: 0, message: 'Starting' });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Preload could not start.');
+    }
+  };
+
+  useEffect(() => {
+    if (!warm?.running) return;
+    const timer = window.setTimeout(() => {
+      api<{ ok: boolean; warm: { running: boolean; done: number; total: number; failed: number; message: string } }>('/api/backtest/warm')
+        .then(response => setWarm(response.warm))
+        .catch(() => setError('Lost connection to the preload.'));
+    }, 2000);
+    return () => window.clearTimeout(timer);
+  }, [warm]);
 
   useEffect(() => {
     api<{ strategies: { id: string; name: string }[] }>('/api/backtest/strategies')
@@ -3954,7 +3976,9 @@ function BacktestPanel() {
     <div className="backtest-actions">
       <button type="button" className="backtest-btn" onClick={() => start('single')} disabled={busy || isRunning || !strategyId}>Run backtest</button>
       <button type="button" className="backtest-btn secondary" onClick={() => start('compare')} disabled={busy || isRunning}>Compare all strategies</button>
+      <button type="button" className="backtest-btn secondary" onClick={startPreload} disabled={warm?.running}>Preload 50 coins (30 days, all timeframes)</button>
     </div>
+    {warm && <p className="backtest-note">{warm.running ? `Preloading: ${warm.done}/${warm.total} · ${warm.message}${warm.failed ? ` · failed ${warm.failed}` : ''}` : `Preload finished${warm.failed ? ` · failed ${warm.failed}` : ''}`}</p>}
     {timeframe !== '1m' && timeframe !== '5m' && <p className="backtest-note backtest-warn">These strategies are designed for 1m and 5m, so other timeframes may produce few or no signals.</p>}
     {error && <p className="notifications-clear-error" role="alert">{error}</p>}
     {isRunning && job && <div className="backtest-progress"><div style={{ width: `${job.progress}%` }} /><span>{`${job.message} · ${job.progress}%`}</span></div>}

@@ -9206,6 +9206,7 @@ async function loadBacktestCandles(market: TradingVenue, symbol: string, timefra
   return out;
 }
 
+// Disk cache per coin and timeframe. Only the missing part is downloaded: older history at the start, new candles at the end.
 async function loadBacktestCandlesRaw(market: TradingVenue, symbol: string, timeframe: Timeframe, days: number, onProgress?: (ratio: number) => void): Promise<Candle[]> {
   const to = Date.now();
   const from = to - days * 86_400_000;
@@ -9218,19 +9219,42 @@ async function loadBacktestCandlesRaw(market: TradingVenue, symbol: string, time
     cached = [];
   }
   let merged: Candle[];
-  if (cached.length && cached[0].openTime <= from + step * 2) {
-    const fresh = await fetchBinanceKlinesRange(market, symbol, timeframe, cached[cached.length - 1].openTime + step, to, onProgress);
-    merged = [...cached, ...fresh];
-  } else {
+  if (!cached.length) {
     merged = await fetchBinanceKlinesRange(market, symbol, timeframe, from, to, onProgress);
+  } else {
+    const head = cached[0].openTime > from + step * 2
+      ? await fetchBinanceKlinesRange(market, symbol, timeframe, from, cached[0].openTime - 1, onProgress)
+      : [];
+    const lastOpen = cached[cached.length - 1].openTime;
+    const tail = lastOpen + step < to
+      ? await fetchBinanceKlinesRange(market, symbol, timeframe, lastOpen + step, to, onProgress)
+      : [];
+    merged = [...head, ...cached, ...tail];
   }
-  try {
-    fs.mkdirSync(BACKTEST_DIR, { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(merged));
-  } catch {
-    // Cache is optional; the run still works without it.
+  if (merged.length !== cached.length) {
+    try {
+      fs.mkdirSync(BACKTEST_DIR, { recursive: true });
+      fs.writeFileSync(file, JSON.stringify(merged));
+    } catch {
+      // Cache is optional; the run still works without it.
+    }
   }
   return merged.filter(candle => candle.openTime >= from);
+}
+
+// Runs an async task over a list with a fixed number of tasks at a time.
+async function mapWithLimit<T, R>(items: T[], limit: number, task: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      results[index] = await task(items[index]);
+    }
+  });
+  await Promise.all(workers);
+  return results;
 }
 
 async function simulateBacktest(input: {
@@ -9393,16 +9417,18 @@ async function runUniverseBacktest(job: BacktestJob, request: BacktestJobRequest
   const selected = request.mode === 'compare' ? strategies : strategies.filter(strategy => strategy.id === request.strategyId);
   if (!selected.length) throw new Error('Unknown strategy.');
   const datasets: { symbol: string; candles: Candle[] }[] = [];
-  for (let index = 0; index < BACKTEST_UNIVERSE.length; index += 1) {
-    job.message = `Downloading ${BACKTEST_UNIVERSE[index]} (${index + 1}/${BACKTEST_UNIVERSE.length})`;
-    job.progress = Math.round(index / BACKTEST_UNIVERSE.length * 20);
+  let downloaded = 0;
+  await mapWithLimit(BACKTEST_UNIVERSE, 5, async symbol => {
     try {
-      const candles = await loadBacktestCandles(request.market, BACKTEST_UNIVERSE[index], request.timeframe, request.days, () => undefined);
-      if (candles.length >= BACKTEST_WINDOW + 10) datasets.push({ symbol: BACKTEST_UNIVERSE[index], candles });
+      const candles = await loadBacktestCandles(request.market, symbol, request.timeframe, request.days, () => undefined);
+      if (candles.length >= BACKTEST_WINDOW + 10) datasets.push({ symbol, candles });
     } catch {
       // A coin that fails to download is skipped; the rest still run.
     }
-  }
+    downloaded += 1;
+    job.message = `Loading coin data (${downloaded}/${BACKTEST_UNIVERSE.length})`;
+    job.progress = Math.round(downloaded / BACKTEST_UNIVERSE.length * 20);
+  });
   if (!datasets.length) throw new Error('No coin data could be downloaded.');
   const results = [];
   for (let s = 0; s < selected.length; s += 1) {
@@ -9544,6 +9570,44 @@ app.post('/api/backtest/jobs', requireAuth, (req, res) => {
   // One job at a time keeps the server responsive for live trading.
   backtestQueue = backtestQueue.then(() => runBacktestJob(job, request)).catch(() => undefined);
   res.status(202).json({ ok: true, jobId: id });
+});
+
+// Preloads the 50-coin candle cache in the background so later backtests start at once.
+const backtestWarm = { running: false, market: 'spot' as TradingVenue, timeframes: [] as Timeframe[], days: 0, done: 0, total: 0, failed: 0, startedAt: 0, finishedAt: 0, message: 'Idle' };
+
+app.post('/api/backtest/warm', requireAdmin, (req, res) => {
+  if (backtestWarm.running) {
+    res.status(409).json({ ok: false, message: 'Cache preload is already running.' });
+    return;
+  }
+  const body = req.body ?? {};
+  const market: TradingVenue = body.market === 'futures' ? 'futures' : 'spot';
+  const requested: unknown[] = Array.isArray(body.timeframes) ? body.timeframes : BACKTEST_TIMEFRAMES;
+  const timeframes = requested.filter((item): item is Timeframe => BACKTEST_TIMEFRAMES.includes(item as Timeframe));
+  const days = Math.min(730, Math.max(7, Math.round(Number(body.days) || 30)));
+  Object.assign(backtestWarm, { running: true, market, timeframes, days, done: 0, total: timeframes.length * BACKTEST_UNIVERSE.length, failed: 0, startedAt: Date.now(), finishedAt: 0, message: 'Starting' });
+  (async () => {
+    for (const timeframe of timeframes) {
+      backtestWarm.message = `Loading ${timeframe}`;
+      await mapWithLimit(BACKTEST_UNIVERSE, 5, async symbol => {
+        try {
+          await loadBacktestCandles(market, symbol, timeframe, days);
+        } catch {
+          backtestWarm.failed += 1;
+        }
+        backtestWarm.done += 1;
+      });
+    }
+  })().catch(() => undefined).finally(() => {
+    backtestWarm.running = false;
+    backtestWarm.finishedAt = Date.now();
+    backtestWarm.message = 'Done';
+  });
+  res.status(202).json({ ok: true });
+});
+
+app.get('/api/backtest/warm', requireAuth, (_req, res) => {
+  res.json({ ok: true, warm: backtestWarm });
 });
 
 app.get('/api/backtest/jobs/:id', requireAuth, (req, res) => {
