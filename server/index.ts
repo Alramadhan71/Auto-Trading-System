@@ -4973,32 +4973,28 @@ function buildPlannedDraft(input: {
   stopLossReason: string;
   takeProfitReason: string;
   invalidationReason: string;
+  // When true, the stop is used exactly as the strategy gives it (no ATR buffer or minimum gap).
+  exactStop?: boolean;
 }) {
   const entry = input.ticker.price;
   const buffer = Math.max(atr(input.candles, 14) * 0.16, entry * 0.0015);
   const minStopGap = input.timeframe === '1m' ? 0.002 : 0.005;
-  const stopLoss = input.side === 'LONG'
-    ? Math.min(input.stopLevel - buffer, entry * (1 - minStopGap))
-    : Math.max(input.stopLevel + buffer, entry * (1 + minStopGap));
+  const stopLoss = input.exactStop
+    ? input.stopLevel
+    : input.side === 'LONG'
+      ? Math.min(input.stopLevel - buffer, entry * (1 - minStopGap))
+      : Math.max(input.stopLevel + buffer, entry * (1 + minStopGap));
   if (!Number.isFinite(stopLoss) || stopLoss <= 0) return null;
   const riskDistance = Math.abs(entry - stopLoss);
   const riskPct = (riskDistance / Math.max(entry, 0.00000001)) * 100;
-  if (riskPct <= 0 || riskPct > getMaxPlannedRiskPct(input.timeframe)) return null;
+  if (riskPct <= 0) return null;
 
-  const minTargetDistance = Math.max(
-    riskDistance * MIN_STRATEGY_DEFINED_RR,
-    entry * (getMinPlannedProfitPct(input.timeframe) / 100)
-  );
-  const rawTarget = input.side === 'LONG'
-    ? Math.max(input.targetLevel, entry + minTargetDistance)
-    : Math.min(input.targetLevel, entry - minTargetDistance);
-  if (!Number.isFinite(rawTarget) || rawTarget <= 0) return null;
-  const takeProfit = input.side === 'LONG'
-    ? Math.max(rawTarget, entry + riskDistance * MIN_STRATEGY_DEFINED_RR)
-    : Math.min(rawTarget, entry - riskDistance * MIN_STRATEGY_DEFINED_RR);
+  // Stop and target come from the strategy itself. No global risk, profit, or reward:risk limits.
+  const takeProfit = input.targetLevel;
+  if (!Number.isFinite(takeProfit) || takeProfit <= 0) return null;
+  if (input.side === 'LONG' ? takeProfit <= entry : takeProfit >= entry) return null;
   const profitPct = Math.abs(percent(entry, takeProfit, input.side));
   const rr = riskPct > 0 ? profitPct / riskPct : 0;
-  if (rr < MIN_STRATEGY_DEFINED_RR || profitPct < getMinPlannedProfitPct(input.timeframe)) return null;
   const zonePadding = Math.max(buffer * 0.5, entry * 0.0008);
   return {
     side: input.side,
@@ -5322,7 +5318,7 @@ function rsiValue(candles: Candle[], period: number): number {
   return 100 - 100 / (1 + gains / losses);
 }
 
-const strategies: Strategy[] = [
+const allStrategies: Strategy[] = [
   {
     id: 'scalp-ema-pullback',
     name: 'Scalp EMA Pullback',
@@ -5493,8 +5489,50 @@ const strategies: Strategy[] = [
       }
       return null;
     }
+  },
+  {
+    id: 'scalp-breakout-20',
+    name: 'Breakout 20',
+    risk: 'high',
+    marketScope: 'all',
+    description: 'Close above the highest high (or below the lowest low) of the previous 20 candles. Target 0.8%, stop 2%.',
+    evaluate: (c, t, market, timeframe) => {
+      if (!SCALP_TIMEFRAMES.has(timeframe) || c.length < 22) return null;
+      const last = c[c.length - 1];
+      const window = c.slice(-21, -1);
+      const rangeHigh = Math.max(...window.map(candle => candle.high));
+      const rangeLow = Math.min(...window.map(candle => candle.low));
+      const entry = t.price;
+      if (last.close > rangeHigh) {
+        return buildPlannedDraft({
+          candles: c, ticker: t, timeframe, side: 'LONG', setupType: 'compression-breakout', confidence: 75,
+          reason: 'Close above the 20-candle high.',
+          stopLevel: entry * 0.98, targetLevel: entry * 1.008, exactStop: true,
+          setupScore: 75, volumeScore: 70, structureScore: 75,
+          stopLossReason: 'Fixed 2% stop.',
+          takeProfitReason: 'Fixed 0.8% target.',
+          invalidationReason: 'Stop hit before target.'
+        });
+      }
+      if (market === 'futures' && last.close < rangeLow) {
+        return buildPlannedDraft({
+          candles: c, ticker: t, timeframe, side: 'SHORT', setupType: 'compression-breakout', confidence: 75,
+          reason: 'Close below the 20-candle low.',
+          stopLevel: entry * 1.02, targetLevel: entry * 0.992, exactStop: true,
+          setupScore: 75, volumeScore: 70, structureScore: 75,
+          stopLossReason: 'Fixed 2% stop.',
+          takeProfitReason: 'Fixed 0.8% target.',
+          invalidationReason: 'Stop hit before target.'
+        });
+      }
+      return null;
+    }
   }
 ];
+
+// Only these strategies are active. The others stay in the code, disabled, for later comparison.
+const ENABLED_STRATEGY_IDS = new Set<string>(['scalp-breakout-20']);
+const strategies: Strategy[] = allStrategies.filter(strategy => ENABLED_STRATEGY_IDS.has(strategy.id));
 
 function broadcast(type: string, payload: unknown) {
   const data = JSON.stringify({ type, payload });
@@ -7125,7 +7163,6 @@ function buildSignal(strategy: Strategy, draft: SignalDraft, ticker: PriceTicker
   const expectedProfitPct = Math.abs(percent(entry, takeProfit, draft.side));
   const riskPct = Math.abs(percent(entry, stopLoss, draft.side));
   const rr = riskPct > 0 ? expectedProfitPct / riskPct : 0;
-  if (rr < MIN_STRATEGY_DEFINED_RR || riskPct > getMaxPlannedRiskPct(timeframe) || expectedProfitPct < getMinPlannedProfitPct(timeframe)) return null;
   const durationMinutes = getStrategyDefinedDurationMinutes(timeframe, draft.setupType);
   return {
     ...draft,
@@ -7391,10 +7428,6 @@ async function reviewEntryQuality(candidate: SignalCandidate): Promise<EntryQual
   }
   if (againstCount > 0 && strategyFamily !== 'reversal') {
     rejectNotes.push('Higher-timeframe structure conflict');
-  }
-  if (rewardMultiple < MIN_STRATEGY_DEFINED_RR) {
-    score -= 12;
-    rejectNotes.push(`Strategy plan RR below ${MIN_STRATEGY_DEFINED_RR}R`);
   }
   if (signal.structureScore < 76) {
     score -= 8;
@@ -9329,6 +9362,7 @@ function buildBacktestResult(trades: BacktestTrade[], candles: Candle[]) {
 
 type BacktestJobRequest = {
   mode: 'single' | 'compare';
+  universe: boolean;
   symbol: string;
   market: TradingVenue;
   timeframe: Timeframe;
@@ -9351,8 +9385,85 @@ type BacktestJob = {
 const backtestJobs = new Map<string, BacktestJob>();
 let backtestQueue: Promise<void> = Promise.resolve();
 
+// The 50 most liquid USDT spot pairs (stablecoins, tokenized stocks, gold and leveraged tokens removed).
+const BACKTEST_UNIVERSE: string[] = ['BTCUSDT','ETHUSDT','ZECUSDT','SOLUSDT','XRPUSDT','BNBUSDT','HYPEUSDT','NEARUSDT','DOGEUSDT','ENAUSDT','STRKUSDT','TRXUSDT','PEPEUSDT','HOMEUSDT','ADAUSDT','SUIUSDT','DIAUSDT','WLDUSDT','UNIUSDT','TAOUSDT','LTCUSDT','PUMPUSDT','TOWNSUSDT','LINKUSDT','ONDOUSDT','AVAXUSDT','AAVEUSDT','QNTUSDT','ARBUSDT','INJUSDT','ALGOUSDT','XPLUSDT','TRUMPUSDT','WLFIUSDT','MIRAUSDT','ASTERUSDT','FETUSDT','HBARUSDT','MONUSDT','SKYUSDT','MMTUSDT','XLMUSDT','ZROUSDT','GRAMUSDT','DASHUSDT','MEMEUSDT','INITUSDT','BCHUSDT','CHZUSDT','RVNUSDT'];
+
+// All coins share one account: trades run one at a time in entry order, with full capital and compounding.
+async function runUniverseBacktest(job: BacktestJob, request: BacktestJobRequest) {
+  const selected = request.mode === 'compare' ? strategies : strategies.filter(strategy => strategy.id === request.strategyId);
+  if (!selected.length) throw new Error('Unknown strategy.');
+  const datasets: { symbol: string; candles: Candle[] }[] = [];
+  for (let index = 0; index < BACKTEST_UNIVERSE.length; index += 1) {
+    job.message = `Downloading ${BACKTEST_UNIVERSE[index]} (${index + 1}/${BACKTEST_UNIVERSE.length})`;
+    job.progress = Math.round(index / BACKTEST_UNIVERSE.length * 20);
+    try {
+      const candles = await loadBacktestCandles(request.market, BACKTEST_UNIVERSE[index], request.timeframe, request.days, () => undefined);
+      if (candles.length >= BACKTEST_WINDOW + 10) datasets.push({ symbol: BACKTEST_UNIVERSE[index], candles });
+    } catch {
+      // A coin that fails to download is skipped; the rest still run.
+    }
+  }
+  if (!datasets.length) throw new Error('No coin data could be downloaded.');
+  const results = [];
+  for (let s = 0; s < selected.length; s += 1) {
+    const strategy = selected[s];
+    const pool: BacktestTrade[] = [];
+    for (let d = 0; d < datasets.length; d += 1) {
+      job.message = `Testing ${strategy.name} (${d + 1}/${datasets.length} coins)`;
+      job.progress = 20 + Math.round((s + d / datasets.length) / selected.length * 80);
+      const found = await simulateBacktest({
+        candles: datasets[d].candles,
+        strategy,
+        symbol: datasets[d].symbol,
+        market: request.market,
+        timeframe: request.timeframe,
+        feePct: request.feePct,
+        slippagePct: request.slippagePct,
+        onProgress: () => undefined
+      });
+      pool.push(...found);
+    }
+    pool.sort((a, b) => a.entryTime - b.entryTime);
+    let capital = BACKTEST_START_CAPITAL_USDT;
+    let lastExit = -Infinity;
+    let peak = capital;
+    let maxDrawdownPct = 0;
+    const taken: BacktestTrade[] = [];
+    for (const trade of pool) {
+      if (trade.entryTime < lastExit) continue;
+      capital *= 1 + trade.netPct / 100;
+      lastExit = trade.exitTime;
+      taken.push(trade);
+      peak = Math.max(peak, capital);
+      if (peak > 0) maxDrawdownPct = Math.max(maxDrawdownPct, (peak - capital) / peak * 100);
+    }
+    const base = summarizeBacktestTrades(taken);
+    const full = {
+      ...base,
+      netPnlUsdt: capital - BACKTEST_START_CAPITAL_USDT,
+      returnPct: (capital / BACKTEST_START_CAPITAL_USDT - 1) * 100,
+      maxDrawdownPct
+    };
+    results.push({ strategyId: strategy.id, strategyName: strategy.name, full, trades: taken.slice(-200) });
+  }
+  job.result = { mode: 'universe', symbol: `UNIVERSE (${datasets.length} coins)`, market: request.market, timeframe: request.timeframe, days: request.days, feePct: request.feePct, slippagePct: request.slippagePct, stepMs: BACKTEST_STEP_MS[request.timeframe] ?? 60_000, results };
+  job.progress = 100;
+  job.message = 'Done';
+  job.status = 'done';
+}
+
 async function runBacktestJob(job: BacktestJob, request: BacktestJobRequest) {
   job.status = 'running';
+  if (request.universe) {
+    try {
+      await runUniverseBacktest(job, request);
+    } catch (error) {
+      job.status = 'error';
+      job.error = error instanceof Error ? error.message : 'Backtest failed.';
+      job.message = 'Failed';
+    }
+    return;
+  }
   try {
     const selected = request.mode === 'compare' ? strategies : strategies.filter(strategy => strategy.id === request.strategyId);
     if (!selected.length) throw new Error('Unknown strategy.');
@@ -9403,7 +9514,8 @@ app.post('/api/backtest/jobs', requireAuth, (req, res) => {
   const days = Math.min(730, Math.max(7, Math.round(Number(body.days) || 7)));
   const feePct = market === 'futures' ? BACKTEST_FEE_PCT.futures : BACKTEST_FEE_PCT.spot;
   const slippagePct = BACKTEST_SLIPPAGE_PCT;
-  if (!BACKTEST_SYMBOL_PATTERN.test(symbol)) {
+  const universe = body.universe === true;
+  if (!universe && !BACKTEST_SYMBOL_PATTERN.test(symbol)) {
     res.status(400).json({ ok: false, message: 'Invalid symbol. Use the exchange symbol, for example BTCUSDT.' });
     return;
   }
@@ -9428,7 +9540,7 @@ app.post('/api/backtest/jobs', requireAuth, (req, res) => {
   const ahead = [...backtestJobs.values()].filter(item => item.status === 'queued' || item.status === 'running').length;
   job.message = ahead === 0 ? 'Starting' : `Waiting for ${ahead} job${ahead > 1 ? 's' : ''} ahead`;
   backtestJobs.set(id, job);
-  const request: BacktestJobRequest = { mode, symbol, market, timeframe, strategyId: String(body.strategyId ?? ''), days, feePct, slippagePct };
+  const request: BacktestJobRequest = { mode, universe, symbol, market, timeframe, strategyId: String(body.strategyId ?? ''), days, feePct, slippagePct };
   // One job at a time keeps the server responsive for live trading.
   backtestQueue = backtestQueue.then(() => runBacktestJob(job, request)).catch(() => undefined);
   res.status(202).json({ ok: true, jobId: id });

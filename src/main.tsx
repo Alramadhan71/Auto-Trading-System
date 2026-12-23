@@ -974,48 +974,68 @@ function App() {
       .catch(() => setAppSessionUser(null));
   }, []);
 
+  // Strategies load on their own, so a slow market request elsewhere cannot hide them.
   useEffect(() => {
-    Promise.all([
+    api<{ strategies: Strategy[]; selected: string[]; timeframes: Timeframe[]; exitModes: ExitMode[]; marketScope: StrategyMarketScope }>('/api/strategies')
+      .then(st => {
+        setStrategies(st.strategies);
+        setSelected(new Set(st.selected));
+        setTimeframes(new Set(st.timeframes?.length ? st.timeframes : defaultSelectedTimeframes));
+        setExitModes(new Set(st.exitModes?.length ? st.exitModes : ['strategy-defined']));
+        setStrategyMarketScope(st.marketScope);
+      })
+      .catch(() => undefined);
+  }, []);
+
+  // Market data (tickers, symbols, dashboard). Failures are isolated per request.
+  useEffect(() => {
+    Promise.allSettled([
       api<{ symbols: SymbolInfo[] }>('/api/symbols'),
       api<{ tickers: Ticker[] }>('/api/tickers'),
       api<{ symbols: SymbolInfo[] }>('/api/futures-symbols'),
       api<{ tickers: Ticker[] }>('/api/futures-tickers'),
-      api<{ strategies: Strategy[]; selected: string[]; timeframes: Timeframe[]; exitModes: ExitMode[]; marketScope: StrategyMarketScope }>('/api/strategies'),
       api<{ signals: Signal[] }>('/api/signals'),
       api<{ signals: Signal[] }>('/api/execution-signals'),
       api<{ notifications: Notification[] }>('/api/notifications'),
-      api<DashboardPayload>('/api/dashboard'),
-      api<HomeIntelResponse>('/api/home-intel'),
-      api<SaudiMarketResponse>('/api/saudi/market')
-    ]).then(([s, t, fs, ft, st, sig, execSig, n, d, intel, saudi]) => {
-      const spotMap = new Map(t.tickers.map(x => [x.symbol, x]));
-      const futuresMap = new Map(ft.tickers.map(x => [x.symbol, x]));
-      publishLiveTickers('spot', t.tickers);
-      publishLiveTickers('futures', ft.tickers);
-      setSymbols(s.symbols);
-      setTickers(spotMap);
-      setFuturesSymbols(fs.symbols);
-      setFuturesTickers(futuresMap);
-      setSpotTop(['BTCUSDT', 'ETHUSDT', 'BNBUSDT', 'SOLUSDT'].map(symbol => spotMap.get(symbol)).filter(Boolean) as Ticker[]);
-      setFuturesTop(['BTCUSDT', 'ETHUSDT', 'BNBUSDT', 'SOLUSDT'].map(symbol => futuresMap.get(symbol)).filter(Boolean) as Ticker[]);
-      setSpotGainers(intel.binance.spotGainers ?? []);
-      setSpotLosers(intel.binance.spotLosers ?? []);
-      setFuturesGainers(intel.binance.futuresGainers ?? []);
-      setFuturesLosers(intel.binance.futuresLosers ?? []);
-      setStrategies(st.strategies);
-      setSelected(new Set(st.selected));
-      setTimeframes(new Set(st.timeframes?.length ? st.timeframes : defaultSelectedTimeframes));
-      setExitModes(new Set(st.exitModes?.length ? st.exitModes : ['strategy-defined']));
-      setStrategyMarketScope(st.marketScope);
-      setSignals(sig.signals);
-      setExecutionSignals(execSig.signals);
-      setNotifications(n.notifications);
-      setStats(d.stats);
-      setDashboard(normalizeDashboardPayload(d));
-      setHomeIntel(intel);
-      setSaudiMarket(saudi);
+      api<DashboardPayload>('/api/dashboard')
+    ]).then(([s, t, fs, ft, sig, execSig, n, d]) => {
+      if (t.status === 'fulfilled') {
+        const spotMap = new Map(t.value.tickers.map(x => [x.symbol, x]));
+        publishLiveTickers('spot', t.value.tickers);
+        setTickers(spotMap);
+        setSpotTop(['BTCUSDT', 'ETHUSDT', 'BNBUSDT', 'SOLUSDT'].map(symbol => spotMap.get(symbol)).filter(Boolean) as Ticker[]);
+      }
+      if (ft.status === 'fulfilled') {
+        const futuresMap = new Map(ft.value.tickers.map(x => [x.symbol, x]));
+        publishLiveTickers('futures', ft.value.tickers);
+        setFuturesTickers(futuresMap);
+        setFuturesTop(['BTCUSDT', 'ETHUSDT', 'BNBUSDT', 'SOLUSDT'].map(symbol => futuresMap.get(symbol)).filter(Boolean) as Ticker[]);
+      }
+      if (s.status === 'fulfilled') setSymbols(s.value.symbols);
+      if (fs.status === 'fulfilled') setFuturesSymbols(fs.value.symbols);
+      if (sig.status === 'fulfilled') setSignals(sig.value.signals);
+      if (execSig.status === 'fulfilled') setExecutionSignals(execSig.value.signals);
+      if (n.status === 'fulfilled') setNotifications(n.value.notifications);
+      if (d.status === 'fulfilled') {
+        setStats(d.value.stats);
+        setDashboard(normalizeDashboardPayload(d.value));
+      }
     });
   }, [toastDuration]);
+
+  // Home intel and Saudi market are slower external data; they load separately.
+  useEffect(() => {
+    api<HomeIntelResponse>('/api/home-intel')
+      .then(intel => {
+        setHomeIntel(intel);
+        setSpotGainers(intel.binance.spotGainers ?? []);
+        setSpotLosers(intel.binance.spotLosers ?? []);
+        setFuturesGainers(intel.binance.futuresGainers ?? []);
+        setFuturesLosers(intel.binance.futuresLosers ?? []);
+      })
+      .catch(() => undefined);
+    api<SaudiMarketResponse>('/api/saudi/market').then(setSaudiMarket).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     let socket: WebSocket | null = null;
@@ -3699,7 +3719,7 @@ function SidebarAvatarCropper({ editor }: { editor: ReturnType<typeof useSidebar
 type BacktestSummaryView = { trades: number; netPnlUsdt: number; returnPct: number; avgBars: number };
 type BacktestTradeView = { exitTime: number; side: 'LONG' | 'SHORT'; entry: number; exit: number; exitReason: string; netPct: number; bars: number };
 type BacktestResultView = { strategyId: string; strategyName: string; full: BacktestSummaryView; trades: BacktestTradeView[] };
-type BacktestJobResult = { mode: 'single' | 'compare'; market: string; timeframe: string; days: number; feePct: number; slippagePct: number; stepMs: number; results: BacktestResultView[] };
+type BacktestJobResult = { mode: 'single' | 'compare' | 'universe'; market: string; timeframe: string; days: number; feePct: number; slippagePct: number; stepMs: number; results: BacktestResultView[] };
 type BacktestJobView = { id: string; status: 'queued' | 'running' | 'done' | 'error'; progress: number; message: string; error?: string; result?: BacktestJobResult };
 type BacktestTimeframe = '1m' | '5m' | '10m' | '15m' | '1h' | '2h' | '4h' | '1d';
 
@@ -3861,6 +3881,8 @@ function BacktestPanel() {
   const [strategies, setStrategies] = useState<{ id: string; name: string }[]>([]);
   const [catalog, setCatalog] = useState<{ spot: string[]; futures: string[] }>({ spot: [], futures: [] });
   const [symbol, setSymbol] = useState('BTCUSDT');
+  // 'universe' runs the same strategy on the 50 selected coins, sharing one compounding account.
+  const [coverage, setCoverage] = useState<'single' | 'universe'>('single');
   const [market, setMarket] = useState<'spot' | 'futures'>('spot');
   const [timeframe, setTimeframe] = useState<BacktestTimeframe>('5m');
   const [strategyId, setStrategyId] = useState('');
@@ -3905,7 +3927,7 @@ function BacktestPanel() {
       const response = await api<{ ok: boolean; jobId: string }>('/api/backtest/jobs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode, symbol, market, timeframe, strategyId, days: Math.min(730, Math.max(7, Number(daysInput) || 7)) })
+        body: JSON.stringify({ mode, universe: coverage === 'universe', symbol, market, timeframe, strategyId, days: Math.min(730, Math.max(7, Number(daysInput) || 7)) })
       });
       setJob({ id: response.jobId, status: 'queued', progress: 0, message: 'Queued' });
     } catch (err) {
@@ -3916,13 +3938,14 @@ function BacktestPanel() {
   };
 
   const single = job?.status === 'done' && job.result?.mode === 'single' ? job.result : null;
-  const compare = job?.status === 'done' && job.result?.mode === 'compare' ? [...job.result.results].sort((a, b) => b.full.returnPct - a.full.returnPct) : null;
+  const compare = job?.status === 'done' && (job.result?.mode === 'compare' || job.result?.mode === 'universe') ? [...job.result.results].sort((a, b) => b.full.returnPct - a.full.returnPct) : null;
   const symbolOptions = market === 'futures' ? catalog.futures : catalog.spot;
 
   return <section className="panel backtest-panel">
     <div className="section-title"><h2>Strategy Backtest</h2><p>Replays a strategy on historical closed candles with fees and slippage included.</p></div>
     <div className="backtest-form">
-      <BacktestSymbolPicker value={symbol} options={symbolOptions} onChange={setSymbol} />
+      <LedgerOptionDropdown label="Coins" value={coverage} options={[{ value: 'single', label: 'One coin' }, { value: 'universe', label: 'All 50 coins' }]} onChange={setCoverage} />
+      {coverage === 'single' && <BacktestSymbolPicker value={symbol} options={symbolOptions} onChange={setSymbol} />}
       <LedgerOptionDropdown label="Market" value={market} options={[{ value: 'spot', label: 'Spot' }, { value: 'futures', label: 'Futures' }]} onChange={setMarket} />
       <LedgerOptionDropdown label="Timeframe" value={timeframe} options={BACKTEST_TIMEFRAMES.map(item => ({ value: item, label: item }))} onChange={setTimeframe} />
       <LedgerOptionDropdown label="Strategy" value={strategyId} options={strategies.length ? strategies.map(item => ({ value: item.id, label: item.name })) : [{ value: '', label: 'Loading strategies...' }]} onChange={setStrategyId} />
