@@ -9414,6 +9414,8 @@ async function runBacktestJob(job: BacktestJob, request: BacktestJobRequest) {
     const coins = request.scope === 'universe' ? BACKTEST_UNIVERSE : [request.symbol];
     const maxDays = Math.max(...request.windows);
     const startedAt = Date.now();
+    // Extra history before the window so indicators and the simulator have warm-up candles (about 100 bars per timeframe).
+    const warmupDays = (step: number) => Math.ceil(100 * step / DAY_MS) + 1;
     const rows: BacktestRow[] = [];
     const usedCoins = new Set<string>();
     let failedCoins = 0;
@@ -9424,7 +9426,7 @@ async function runBacktestJob(job: BacktestJob, request: BacktestJobRequest) {
       let downloaded = 0;
       await mapWithLimit(coins, 5, async symbol => {
         try {
-          const candles = await loadBacktestCandles('spot', symbol, timeframe, maxDays);
+          const candles = await loadBacktestCandles('spot', symbol, timeframe, maxDays + warmupDays(BACKTEST_STEP_MS[timeframe] ?? 60_000));
           if (candles.length > 80) datasets.push({ symbol, candles });
           else failedCoins += 1;
         } catch {
