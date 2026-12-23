@@ -9103,7 +9103,7 @@ const BACKTEST_WINDOW = 300;
 const BACKTEST_NOTIONAL_USDT = 100;
 const BACKTEST_START_CAPITAL_USDT = 1000;
 const BACKTEST_STEP_MS: Partial<Record<Timeframe, number>> = { '1m': 60_000, '5m': 300_000, '10m': 600_000, '15m': 900_000, '1h': 3_600_000, '2h': 7_200_000, '4h': 14_400_000, '1d': 86_400_000 };
-const BACKTEST_MAX_HOLD_BARS: Partial<Record<Timeframe, number>> = { '1m': 60, '5m': 48, '10m': 24, '15m': 32, '1h': 24, '2h': 24, '4h': 18, '1d': 20 };
+const BACKTEST_MAX_HOLD_BARS: Partial<Record<Timeframe, number>> = { '1m': 60, '5m': 48, '10m': 24, '15m': 48, '1h': 24, '2h': 24, '4h': 18, '1d': 20 };
 const BACKTEST_TIMEFRAMES: Timeframe[] = ['1m', '5m', '10m', '15m', '1h', '2h', '4h', '1d'];
 // Fixed costs (taker fee per side, slippage per side). The client no longer sets these.
 const BACKTEST_FEE_PCT = { spot: 0.1, futures: 0.05 };
@@ -9271,7 +9271,8 @@ async function simulateBacktest(input: {
   const maxHold = BACKTEST_MAX_HOLD_BARS[timeframe] ?? 48;
   const trades: BacktestTrade[] = [];
   const lastSignalIndex = candles.length - 2;
-  let i = BACKTEST_WINDOW - 1;
+  // Only a short warm-up is needed; the old 300-candle warm-up skipped almost half of a 7-day test.
+  let i = Math.min(BACKTEST_WINDOW - 1, 60);
   while (i < lastSignalIndex) {
     if (i % 2000 === 0) {
       input.onProgress?.(i / lastSignalIndex);
@@ -9282,7 +9283,7 @@ async function simulateBacktest(input: {
     const ticker: PriceTicker = { symbol, price: signalBar.close, change24h: 0, quoteVolume: 0, eventTime: signalBar.closeTime };
     let draft: SignalDraft | null = null;
     try {
-      draft = strategy.evaluate(candles.slice(i - BACKTEST_WINDOW + 1, i + 1), ticker, market, timeframe);
+      draft = strategy.evaluate(candles.slice(Math.max(0, i - BACKTEST_WINDOW + 1), i + 1), ticker, market, timeframe);
     } catch {
       draft = null;
     }
