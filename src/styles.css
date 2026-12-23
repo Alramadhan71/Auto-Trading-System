@@ -24341,3 +24341,11 @@ body,
 .signal-token-form button { min-height: 40px; border: 0; border-radius: 10px; background: var(--accent); color: #fff; font-weight: 700; cursor: pointer; }
 .signal-token-form button:disabled { background: var(--panel-soft); color: var(--muted); cursor: not-allowed; }
 
+
+.backtest-chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 14px; }
+.backtest-chips > span { min-width: 96px; color: var(--muted); font-weight: 600; }
+.backtest-chip { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel-soft); color: var(--text); cursor: pointer; font: inherit; }
+.backtest-chip.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.backtest-coins { display: grid; gap: 6px; }
+.backtest-coins > span { color: var(--muted); font-weight: 600; }
+.backtest-coins > p { margin: 0; line-height: 1.6; color: var(--text); word-break: break-word; }

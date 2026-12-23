@@ -3716,25 +3716,16 @@ function SidebarAvatarCropper({ editor }: { editor: ReturnType<typeof useSidebar
   </div>;
 }
 
-type BacktestSummaryView = { trades: number; netPnlUsdt: number; returnPct: number; avgBars: number };
-type BacktestTradeView = { exitTime: number; side: 'LONG' | 'SHORT'; entry: number; exit: number; exitReason: string; netPct: number; bars: number };
-type BacktestResultView = { strategyId: string; strategyName: string; full: BacktestSummaryView; trades: BacktestTradeView[] };
-type BacktestJobResult = { mode: 'single' | 'compare' | 'universe'; market: string; timeframe: string; days: number; feePct: number; slippagePct: number; stepMs: number; results: BacktestResultView[] };
-type BacktestJobView = { id: string; status: 'queued' | 'running' | 'done' | 'error'; progress: number; message: string; error?: string; result?: BacktestJobResult };
 type BacktestTimeframe = '1m' | '5m' | '10m' | '15m' | '1h' | '2h' | '4h' | '1d';
+type BacktestRow = { strategyId: string; strategyName: string; timeframe: BacktestTimeframe; days: number; returnPct: number; trades: number };
+type BacktestJobResult = { rows: BacktestRow[]; coins: string[]; failedCoins: number; stepMs: number };
+type BacktestJobView = { id: string; status: 'queued' | 'running' | 'done' | 'error'; progress: number; message: string; error?: string; result?: BacktestJobResult };
 
 const BACKTEST_TIMEFRAMES: BacktestTimeframe[] = ['1m', '5m', '10m', '15m', '1h', '2h', '4h', '1d'];
+const BACKTEST_PERIODS = [{ days: 1, label: '1 day (last 24h)' }, { days: 7, label: '7 days' }, { days: 30, label: '30 days' }];
 
 const backtestPct = (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`;
-const backtestUsd = (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(2)} USDT`;
-const backtestDate = (value: number) => new Date(value).toISOString().slice(0, 16).replace('T', ' ');
-const backtestDuration = (ms: number) => {
-  const minutes = ms / 60000;
-  if (minutes < 60) return `~${Math.round(minutes)} min`;
-  const hours = minutes / 60;
-  if (hours < 48) return `~${hours.toFixed(1)} h`;
-  return `~${(hours / 24).toFixed(1)} days`;
-};
+const toggleItem = <T,>(list: T[], value: T, set: (next: T[]) => void) => set(list.includes(value) ? list.filter(item => item !== value) : [...list, value]);
 
 function BacktestSymbolPicker({ value, options, onChange }: { value: string; options: string[]; onChange: (symbol: string) => void }) {
   const [open, setOpen] = useState(false);
@@ -3757,36 +3748,98 @@ function BacktestSymbolPicker({ value, options, onChange }: { value: string; opt
   </div>;
 }
 
-function BacktestSingleResult({ result, job }: { result: BacktestResultView; job: BacktestJobResult }) {
-  const s = result.full;
-  return <div className="backtest-result">
-    <div className="backtest-cards">
-      <article><span>Trades</span><strong>{s.trades}</strong></article>
-      <article><span>Avg duration</span><strong>{s.trades ? backtestDuration(s.avgBars * job.stepMs) : '-'}</strong></article>
-      <article><span>Net result (from 100 USDT)</span><strong className={s.netPnlUsdt >= 0 ? 'good' : 'bad'}>{`${backtestUsd(s.netPnlUsdt)} · ${backtestPct(s.returnPct)}`}</strong></article>
-    </div>
-    <p className="backtest-note">{`${result.strategyName} · ${job.market === 'futures' ? 'Futures' : 'Spot'} · ${job.timeframe} · last ${job.days} days · Fee ${job.feePct}% per side · Slippage ${job.slippagePct}% per side`}</p>
-    <table className="backtest-table">
-      <thead><tr><th>Exit time</th><th>Side</th><th>Entry</th><th>Exit</th><th>Reason</th><th>Duration</th><th>Net</th></tr></thead>
-      <tbody>{result.trades.slice(0, 50).map((trade, index) => <tr key={`${trade.exitTime}-${index}`}>
-        <td>{backtestDate(trade.exitTime)}</td><td>{trade.side}</td><td>{trade.entry.toFixed(4)}</td><td>{trade.exit.toFixed(4)}</td>
-        <td>{trade.exitReason}</td><td>{backtestDuration(trade.bars * job.stepMs)}</td>
-        <td className={trade.netPct >= 0 ? 'good' : 'bad'}>{backtestPct(trade.netPct)}</td>
-      </tr>)}</tbody>
-    </table>
-  </div>;
-}
+function BacktestPanel() {
+  const [strategies, setStrategies] = useState<{ id: string; name: string }[]>([]);
+  const [universe, setUniverse] = useState<string[]>([]);
+  const [catalog, setCatalog] = useState<string[]>([]);
+  const [scope, setScope] = useState<'single' | 'universe'>('single');
+  const [symbol, setSymbol] = useState('BTCUSDT');
+  const [timeframes, setTimeframes] = useState<BacktestTimeframe[]>(['5m']);
+  const [strategyIds, setStrategyIds] = useState<string[]>([]);
+  const [windows, setWindows] = useState<number[]>([1, 7, 30]);
+  const [job, setJob] = useState<BacktestJobView | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const isRunning = job?.status === 'queued' || job?.status === 'running';
 
-function BacktestCompareTable({ results, stepMs }: { results: BacktestResultView[]; stepMs: number }) {
-  return <table className="backtest-table backtest-compare">
-    <thead><tr><th>Strategy</th><th>Trades</th><th>Avg duration</th><th>Net (from 100 USDT)</th></tr></thead>
-    <tbody>{results.map(row => <tr key={row.strategyId}>
-      <td>{row.strategyName}</td>
-      <td>{row.full.trades}</td>
-      <td>{row.full.trades ? backtestDuration(row.full.avgBars * stepMs) : '-'}</td>
-      <td className={row.full.netPnlUsdt >= 0 ? 'good' : 'bad'}>{`${backtestUsd(row.full.netPnlUsdt)} · ${backtestPct(row.full.returnPct)}`}</td>
-    </tr>)}</tbody>
-  </table>;
+  useEffect(() => {
+    api<{ strategies: { id: string; name: string }[]; universe: string[] }>('/api/backtest/strategies')
+      .then(response => {
+        setStrategies(response.strategies);
+        setStrategyIds(response.strategies.map(item => item.id));
+        setUniverse(response.universe);
+      })
+      .catch(() => setError('Could not load strategies. Please log in again.'));
+    api<{ symbols: { symbol: string; status?: string }[] }>('/api/symbols')
+      .then(response => setCatalog(response.symbols.filter(item => !item.status || item.status === 'TRADING').map(item => item.symbol).sort()))
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (!job || (job.status !== 'queued' && job.status !== 'running')) return;
+    const timer = window.setTimeout(() => {
+      api<{ ok: boolean; job: BacktestJobView }>(`/api/backtest/jobs/${job.id}`)
+        .then(response => setJob(response.job))
+        .catch(() => setError('Lost connection to the backtest job.'));
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [job]);
+
+  const start = async () => {
+    setError('');
+    setBusy(true);
+    setJob(null);
+    try {
+      const response = await api<{ ok: boolean; jobId: string }>('/api/backtest/jobs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ scope, symbol, timeframes, strategyIds, windows })
+      });
+      setJob({ id: response.jobId, status: 'queued', progress: 0, message: 'Queued' });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Backtest could not start.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const canRun = !busy && !isRunning && timeframes.length > 0 && strategyIds.length > 0 && windows.length > 0 && (scope === 'universe' || symbol.trim() !== '');
+  const heavy = scope === 'universe' && timeframes.includes('1m') && windows.some(days => days > 7);
+  const rows = job?.status === 'done' ? job.result?.rows ?? [] : null;
+  const result = job?.status === 'done' ? job.result : null;
+  const periodLabel = (days: number) => BACKTEST_PERIODS.find(item => item.days === days)?.label ?? `${days} days`;
+
+  return <section className="panel backtest-panel">
+    <div className="section-title"><h2>Strategy Backtest</h2><p>Spot only. Ranked by return: each trade uses full capital and the capital compounds trade by trade. Fees and slippage included.</p></div>
+    <div className="backtest-form">
+      <LedgerOptionDropdown label="Coins" value={scope} options={[{ value: 'single', label: 'One coin' }, { value: 'universe', label: 'All 50 coins' }]} onChange={setScope} />
+      {scope === 'single'
+        ? <BacktestSymbolPicker value={symbol} options={catalog} onChange={setSymbol} />
+        : <div className="backtest-coins"><span>Included coins ({universe.length})</span><p>{universe.join(', ') || 'Loading...'}</p></div>}
+    </div>
+    <div className="backtest-chips"><span>Timeframes</span>{BACKTEST_TIMEFRAMES.map(item => <button key={item} type="button" className={`backtest-chip${timeframes.includes(item) ? ' active' : ''}`} onClick={() => toggleItem(timeframes, item, setTimeframes)}>{item}</button>)}</div>
+    <div className="backtest-chips"><span>Strategies</span>{strategies.map(item => <button key={item.id} type="button" className={`backtest-chip${strategyIds.includes(item.id) ? ' active' : ''}`} onClick={() => toggleItem(strategyIds, item.id, setStrategyIds)}>{item.name}</button>)}</div>
+    <div className="backtest-chips"><span>Period</span>{BACKTEST_PERIODS.map(item => <button key={item.days} type="button" className={`backtest-chip${windows.includes(item.days) ? ' active' : ''}`} onClick={() => toggleItem(windows, item.days, setWindows)}>{item.label}</button>)}</div>
+    <div className="backtest-actions">
+      <button type="button" className="backtest-btn" onClick={start} disabled={!canRun}>Run backtest</button>
+    </div>
+    {heavy && <p className="backtest-note backtest-warn">1m on all 50 coins supports 1 and 7 days only. Remove the 30-day period or the 1m timeframe.</p>}
+    {error && <p className="notifications-clear-error" role="alert">{error}</p>}
+    {isRunning && job && <div className="backtest-progress"><div style={{ width: `${job.progress}%` }} /><span>{`${job.message} · ${job.progress}%`}</span></div>}
+    {job?.status === 'error' && <p className="notifications-clear-error" role="alert">{job.error}</p>}
+    {result && <p className="backtest-note">Coins used: {result.coins.length}{result.failedCoins ? ` · skipped (no data): ${result.failedCoins}` : ''}</p>}
+    {rows && <table className="backtest-table backtest-compare">
+      <thead><tr><th>#</th><th>Strategy</th><th>Timeframe</th><th>Period</th><th>Return</th><th>Trades</th></tr></thead>
+      <tbody>{rows.map((row, index) => <tr key={`${row.strategyId}-${row.timeframe}-${row.days}`}>
+        <td>{index + 1}</td>
+        <td>{row.strategyName}</td>
+        <td>{row.timeframe}</td>
+        <td>{periodLabel(row.days)}</td>
+        <td style={{ color: row.returnPct >= 0 ? 'var(--success)' : 'var(--danger)', fontWeight: 600 }}>{backtestPct(row.returnPct)}</td>
+        <td>{row.trades}</td>
+      </tr>)}</tbody>
+    </table>}
+  </section>;
 }
 
 function SignalChannelTokenForm({ configured, onSaved }: { configured: boolean; onSaved: () => void }) {
@@ -3874,117 +3927,6 @@ function CreateAccountPanel() {
       <button type="submit" className="users-create-submit" disabled={busy || !username.trim() || !password}>{busy ? 'Creating...' : 'Create account'}</button>
     </form>
     {message && <p className={message.tone === 'good' ? 'users-message good' : 'users-message bad'} role="status">{message.text}</p>}
-  </section>;
-}
-
-function BacktestPanel() {
-  const [strategies, setStrategies] = useState<{ id: string; name: string }[]>([]);
-  const [catalog, setCatalog] = useState<{ spot: string[]; futures: string[] }>({ spot: [], futures: [] });
-  const [symbol, setSymbol] = useState('BTCUSDT');
-  // 'universe' runs the same strategy on the 50 selected coins, sharing one compounding account.
-  const [coverage, setCoverage] = useState<'single' | 'universe'>('single');
-  const [market, setMarket] = useState<'spot' | 'futures'>('spot');
-  const [timeframe, setTimeframe] = useState<BacktestTimeframe>('5m');
-  const [strategyId, setStrategyId] = useState('');
-  // Kept as text so the box can be empty while typing; capped at 730.
-  const [daysInput, setDaysInput] = useState('7');
-  const [job, setJob] = useState<BacktestJobView | null>(null);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const isRunning = job?.status === 'queued' || job?.status === 'running';
-  const [warm, setWarm] = useState<{ running: boolean; done: number; total: number; failed: number; message: string } | null>(null);
-
-  // Preloads 30 days of candles for all 50 coins and all timeframes, so later runs start quickly.
-  const startPreload = async () => {
-    setError('');
-    try {
-      await api('/api/backtest/warm', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ market, days: 30 }) });
-      setWarm({ running: true, done: 0, total: 0, failed: 0, message: 'Starting' });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Preload could not start.');
-    }
-  };
-
-  useEffect(() => {
-    if (!warm?.running) return;
-    const timer = window.setTimeout(() => {
-      api<{ ok: boolean; warm: { running: boolean; done: number; total: number; failed: number; message: string } }>('/api/backtest/warm')
-        .then(response => setWarm(response.warm))
-        .catch(() => setError('Lost connection to the preload.'));
-    }, 2000);
-    return () => window.clearTimeout(timer);
-  }, [warm]);
-
-  useEffect(() => {
-    api<{ strategies: { id: string; name: string }[] }>('/api/backtest/strategies')
-      .then(response => {
-        setStrategies(response.strategies);
-        setStrategyId(current => current || response.strategies[0]?.id || '');
-      })
-      .catch(() => setError('Could not load strategies. Please log in again.'));
-    Promise.all([
-      api<{ symbols: { symbol: string; status?: string }[] }>('/api/symbols').catch(() => ({ symbols: [] })),
-      api<{ symbols: { symbol: string; status?: string }[] }>('/api/futures-symbols').catch(() => ({ symbols: [] }))
-    ]).then(([spot, futures]) => {
-      const pick = (list: { symbol: string; status?: string }[]) => list.filter(item => !item.status || item.status === 'TRADING').map(item => item.symbol).sort();
-      setCatalog({ spot: pick(spot.symbols), futures: pick(futures.symbols) });
-    });
-  }, []);
-
-  useEffect(() => {
-    if (!job || (job.status !== 'queued' && job.status !== 'running')) return;
-    const timer = window.setTimeout(() => {
-      api<{ ok: boolean; job: BacktestJobView }>(`/api/backtest/jobs/${job.id}`)
-        .then(response => setJob(response.job))
-        .catch(() => setError('Lost connection to the backtest job.'));
-    }, 1500);
-    return () => window.clearTimeout(timer);
-  }, [job]);
-
-  const start = async (mode: 'single' | 'compare') => {
-    setError('');
-    setBusy(true);
-    setJob(null);
-    try {
-      const response = await api<{ ok: boolean; jobId: string }>('/api/backtest/jobs', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode, universe: coverage === 'universe', symbol, market, timeframe, strategyId, days: Math.min(730, Math.max(7, Number(daysInput) || 7)) })
-      });
-      setJob({ id: response.jobId, status: 'queued', progress: 0, message: 'Queued' });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Backtest could not start.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const single = job?.status === 'done' && job.result?.mode === 'single' ? job.result : null;
-  const compare = job?.status === 'done' && (job.result?.mode === 'compare' || job.result?.mode === 'universe') ? [...job.result.results].sort((a, b) => b.full.returnPct - a.full.returnPct) : null;
-  const symbolOptions = market === 'futures' ? catalog.futures : catalog.spot;
-
-  return <section className="panel backtest-panel">
-    <div className="section-title"><h2>Strategy Backtest</h2><p>Replays a strategy on historical closed candles with fees and slippage included.</p></div>
-    <div className="backtest-form">
-      <LedgerOptionDropdown label="Coins" value={coverage} options={[{ value: 'single', label: 'One coin' }, { value: 'universe', label: 'All 50 coins' }]} onChange={setCoverage} />
-      {coverage === 'single' && <BacktestSymbolPicker value={symbol} options={symbolOptions} onChange={setSymbol} />}
-      <LedgerOptionDropdown label="Market" value={market} options={[{ value: 'spot', label: 'Spot' }, { value: 'futures', label: 'Futures' }]} onChange={setMarket} />
-      <LedgerOptionDropdown label="Timeframe" value={timeframe} options={BACKTEST_TIMEFRAMES.map(item => ({ value: item, label: item }))} onChange={setTimeframe} />
-      <LedgerOptionDropdown label="Strategy" value={strategyId} options={strategies.length ? strategies.map(item => ({ value: item.id, label: item.name })) : [{ value: '', label: 'Loading strategies...' }]} onChange={setStrategyId} />
-      <label className="ledger-option-field backtest-days"><span>Days (max 730)</span><input type="number" inputMode="numeric" min={7} max={730} placeholder="7" value={daysInput} onChange={event => { const raw = event.target.value; setDaysInput(raw === '' ? '' : String(Math.min(730, Number(raw)))); }} /></label>
-    </div>
-    <div className="backtest-actions">
-      <button type="button" className="backtest-btn" onClick={() => start('single')} disabled={busy || isRunning || !strategyId}>Run backtest</button>
-      <button type="button" className="backtest-btn secondary" onClick={() => start('compare')} disabled={busy || isRunning}>Compare all strategies</button>
-      <button type="button" className="backtest-btn secondary" onClick={startPreload} disabled={warm?.running}>Preload 50 coins (30 days, all timeframes)</button>
-    </div>
-    {warm && <p className="backtest-note">{warm.running ? `Preloading: ${warm.done}/${warm.total} · ${warm.message}${warm.failed ? ` · failed ${warm.failed}` : ''}` : `Preload finished${warm.failed ? ` · failed ${warm.failed}` : ''}`}</p>}
-    {timeframe !== '1m' && timeframe !== '5m' && <p className="backtest-note backtest-warn">These strategies are designed for 1m and 5m, so other timeframes may produce few or no signals.</p>}
-    {error && <p className="notifications-clear-error" role="alert">{error}</p>}
-    {isRunning && job && <div className="backtest-progress"><div style={{ width: `${job.progress}%` }} /><span>{`${job.message} · ${job.progress}%`}</span></div>}
-    {job?.status === 'error' && <p className="notifications-clear-error" role="alert">{job.error}</p>}
-    {single && <BacktestSingleResult result={single.results[0]} job={single} />}
-    {compare && job?.result && <BacktestCompareTable results={compare} stepMs={job.result.stepMs} />}
   </section>;
 }
 

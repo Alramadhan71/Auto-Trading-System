@@ -9206,42 +9206,12 @@ async function loadBacktestCandles(market: TradingVenue, symbol: string, timefra
   return out;
 }
 
-// Disk cache per coin and timeframe. Only the missing part is downloaded: older history at the start, new candles at the end.
+// Candles are downloaded fresh for every run, because prices move constantly. No disk cache.
 async function loadBacktestCandlesRaw(market: TradingVenue, symbol: string, timeframe: Timeframe, days: number, onProgress?: (ratio: number) => void): Promise<Candle[]> {
   const to = Date.now();
   const from = to - days * 86_400_000;
-  const step = BACKTEST_STEP_MS[timeframe] ?? 60_000;
-  const file = path.join(BACKTEST_DIR, `${market}-${symbol}-${timeframe}.json`);
-  let cached: Candle[] = [];
-  try {
-    if (fs.existsSync(file)) cached = JSON.parse(fs.readFileSync(file, 'utf8')) as Candle[];
-  } catch {
-    cached = [];
-  }
-  let merged: Candle[];
-  if (!cached.length) {
-    merged = await fetchBinanceKlinesRange(market, symbol, timeframe, from, to, onProgress);
-  } else {
-    const head = cached[0].openTime > from + step * 2
-      ? await fetchBinanceKlinesRange(market, symbol, timeframe, from, cached[0].openTime - 1, onProgress)
-      : [];
-    const lastOpen = cached[cached.length - 1].openTime;
-    const tail = lastOpen + step < to
-      ? await fetchBinanceKlinesRange(market, symbol, timeframe, lastOpen + step, to, onProgress)
-      : [];
-    merged = [...head, ...cached, ...tail];
-  }
-  if (merged.length !== cached.length) {
-    try {
-      fs.mkdirSync(BACKTEST_DIR, { recursive: true });
-      fs.writeFileSync(file, JSON.stringify(merged));
-    } catch {
-      // Cache is optional; the run still works without it.
-    }
-  }
-  return merged.filter(candle => candle.openTime >= from);
+  return fetchBinanceKlinesRange(market, symbol, timeframe, from, to, onProgress);
 }
-
 // Runs an async task over a list with a fixed number of tasks at a time.
 async function mapWithLimit<T, R>(items: T[], limit: number, task: (item: T) => Promise<R>): Promise<R[]> {
   const results: R[] = new Array(items.length);
@@ -9386,15 +9356,20 @@ function buildBacktestResult(trades: BacktestTrade[], candles: Candle[]) {
 }
 
 type BacktestJobRequest = {
-  mode: 'single' | 'compare';
-  universe: boolean;
+  scope: 'single' | 'universe';
   symbol: string;
-  market: TradingVenue;
-  timeframe: Timeframe;
+  timeframes: Timeframe[];
+  strategyIds: string[];
+  windows: number[];
+};
+
+type BacktestRow = {
   strategyId: string;
+  strategyName: string;
+  timeframe: Timeframe;
   days: number;
-  feePct: number;
-  slippagePct: number;
+  returnPct: number;
+  trades: number;
 };
 
 type BacktestJob = {
@@ -9402,7 +9377,7 @@ type BacktestJob = {
   status: 'queued' | 'running' | 'done' | 'error';
   progress: number;
   message: string;
-  result?: unknown;
+  result?: { rows: BacktestRow[]; coins: string[]; failedCoins: number; stepMs: number };
   error?: string;
   createdAt: number;
 };
@@ -9413,111 +9388,79 @@ let backtestQueue: Promise<void> = Promise.resolve();
 // The 50 most liquid USDT spot pairs (stablecoins, tokenized stocks, gold and leveraged tokens removed).
 const BACKTEST_UNIVERSE: string[] = ['BTCUSDT','ETHUSDT','ZECUSDT','SOLUSDT','XRPUSDT','BNBUSDT','HYPEUSDT','NEARUSDT','DOGEUSDT','ENAUSDT','STRKUSDT','TRXUSDT','PEPEUSDT','HOMEUSDT','ADAUSDT','SUIUSDT','DIAUSDT','WLDUSDT','UNIUSDT','TAOUSDT','LTCUSDT','PUMPUSDT','TOWNSUSDT','LINKUSDT','ONDOUSDT','AVAXUSDT','AAVEUSDT','QNTUSDT','ARBUSDT','INJUSDT','ALGOUSDT','XPLUSDT','TRUMPUSDT','WLFIUSDT','MIRAUSDT','ASTERUSDT','FETUSDT','HBARUSDT','MONUSDT','SKYUSDT','MMTUSDT','XLMUSDT','ZROUSDT','GRAMUSDT','DASHUSDT','MEMEUSDT','INITUSDT','BCHUSDT','CHZUSDT','RVNUSDT'];
 
-// All coins share one account: trades run one at a time in entry order, with full capital and compounding.
-async function runUniverseBacktest(job: BacktestJob, request: BacktestJobRequest) {
-  const selected = request.mode === 'compare' ? strategies : strategies.filter(strategy => strategy.id === request.strategyId);
-  if (!selected.length) throw new Error('Unknown strategy.');
-  const datasets: { symbol: string; candles: Candle[] }[] = [];
-  let downloaded = 0;
-  await mapWithLimit(BACKTEST_UNIVERSE, 5, async symbol => {
-    try {
-      const candles = await loadBacktestCandles(request.market, symbol, request.timeframe, request.days, () => undefined);
-      if (candles.length >= BACKTEST_WINDOW + 10) datasets.push({ symbol, candles });
-    } catch {
-      // A coin that fails to download is skipped; the rest still run.
-    }
-    downloaded += 1;
-    job.message = `Loading coin data (${downloaded}/${BACKTEST_UNIVERSE.length})`;
-    job.progress = Math.round(downloaded / BACKTEST_UNIVERSE.length * 20);
-  });
-  if (!datasets.length) throw new Error('No coin data could be downloaded.');
-  const results = [];
-  for (let s = 0; s < selected.length; s += 1) {
-    const strategy = selected[s];
-    const pool: BacktestTrade[] = [];
-    for (let d = 0; d < datasets.length; d += 1) {
-      job.message = `Testing ${strategy.name} (${d + 1}/${datasets.length} coins)`;
-      job.progress = 20 + Math.round((s + d / datasets.length) / selected.length * 80);
-      const found = await simulateBacktest({
-        candles: datasets[d].candles,
-        strategy,
-        symbol: datasets[d].symbol,
-        market: request.market,
-        timeframe: request.timeframe,
-        feePct: request.feePct,
-        slippagePct: request.slippagePct,
-        onProgress: () => undefined
-      });
-      pool.push(...found);
-    }
-    pool.sort((a, b) => a.entryTime - b.entryTime);
-    let capital = BACKTEST_START_CAPITAL_USDT;
-    let lastExit = -Infinity;
-    let peak = capital;
-    let maxDrawdownPct = 0;
-    const taken: BacktestTrade[] = [];
-    for (const trade of pool) {
-      if (trade.entryTime < lastExit) continue;
-      capital *= 1 + trade.netPct / 100;
-      lastExit = trade.exitTime;
-      taken.push(trade);
-      peak = Math.max(peak, capital);
-      if (peak > 0) maxDrawdownPct = Math.max(maxDrawdownPct, (peak - capital) / peak * 100);
-    }
-    const base = summarizeBacktestTrades(taken);
-    const full = {
-      ...base,
-      netPnlUsdt: capital - BACKTEST_START_CAPITAL_USDT,
-      returnPct: (capital / BACKTEST_START_CAPITAL_USDT - 1) * 100,
-      maxDrawdownPct
-    };
-    results.push({ strategyId: strategy.id, strategyName: strategy.name, full, trades: taken.slice(-200) });
+const BACKTEST_WINDOW_OPTIONS = [1, 7, 30];
+const DAY_MS = 86_400_000;
+
+// Compounds trades one at a time across all coins: full capital each trade, a new trade only after the previous one closed.
+function sequentialReturn(trades: BacktestTrade[]) {
+  const sorted = [...trades].sort((a, b) => a.entryTime - b.entryTime);
+  let capital = 100;
+  let lastExit = -Infinity;
+  let count = 0;
+  for (const trade of sorted) {
+    if (trade.entryTime < lastExit) continue;
+    capital *= 1 + trade.netPct / 100;
+    lastExit = trade.exitTime;
+    count += 1;
   }
-  job.result = { mode: 'universe', symbol: `UNIVERSE (${datasets.length} coins)`, market: request.market, timeframe: request.timeframe, days: request.days, feePct: request.feePct, slippagePct: request.slippagePct, stepMs: BACKTEST_STEP_MS[request.timeframe] ?? 60_000, results };
-  job.progress = 100;
-  job.message = 'Done';
-  job.status = 'done';
+  return { returnPct: capital - 100, trades: count };
 }
 
 async function runBacktestJob(job: BacktestJob, request: BacktestJobRequest) {
   job.status = 'running';
-  if (request.universe) {
-    try {
-      await runUniverseBacktest(job, request);
-    } catch (error) {
-      job.status = 'error';
-      job.error = error instanceof Error ? error.message : 'Backtest failed.';
-      job.message = 'Failed';
-    }
-    return;
-  }
   try {
-    const selected = request.mode === 'compare' ? strategies : strategies.filter(strategy => strategy.id === request.strategyId);
-    if (!selected.length) throw new Error('Unknown strategy.');
-    job.message = 'Loading historical candles';
-    // Download is the first 20% of the progress bar; testing fills the rest.
-    const candles = await loadBacktestCandles(request.market, request.symbol, request.timeframe, request.days, ratio => {
-      job.progress = Math.round(ratio * 20);
-      job.message = 'Downloading candles from Binance';
-    });
-    if (candles.length < BACKTEST_WINDOW + 10) throw new Error('Not enough candles for this symbol and period.');
-    const results = [];
-    for (let index = 0; index < selected.length; index += 1) {
-      const strategy = selected[index];
-      job.message = `Testing ${strategy.name}`;
-      const trades = await simulateBacktest({
-        candles,
-        strategy,
-        symbol: request.symbol,
-        market: request.market,
-        timeframe: request.timeframe,
-        feePct: request.feePct,
-        slippagePct: request.slippagePct,
-        onProgress: ratio => { job.progress = 20 + Math.round((index + ratio) / selected.length * 80); }
+    const chosen = allStrategies.filter(strategy => request.strategyIds.includes(strategy.id));
+    if (!chosen.length) throw new Error('Choose at least one strategy.');
+    const coins = request.scope === 'universe' ? BACKTEST_UNIVERSE : [request.symbol];
+    const maxDays = Math.max(...request.windows);
+    const startedAt = Date.now();
+    const rows: BacktestRow[] = [];
+    const usedCoins = new Set<string>();
+    let failedCoins = 0;
+    for (let t = 0; t < request.timeframes.length; t += 1) {
+      const timeframe = request.timeframes[t];
+      job.message = `Downloading ${timeframe} candles (${coins.length} coins, fresh)`;
+      const datasets: { symbol: string; candles: Candle[] }[] = [];
+      let downloaded = 0;
+      await mapWithLimit(coins, 5, async symbol => {
+        try {
+          const candles = await loadBacktestCandles('spot', symbol, timeframe, maxDays);
+          if (candles.length > 80) datasets.push({ symbol, candles });
+          else failedCoins += 1;
+        } catch {
+          failedCoins += 1;
+        }
+        downloaded += 1;
+        job.progress = Math.round(((t + downloaded / coins.length * 0.3) / request.timeframes.length) * 100);
       });
-      results.push({ strategyId: strategy.id, strategyName: strategy.name, ...buildBacktestResult(trades, candles) });
+      if (!datasets.length) throw new Error(`No ${timeframe} candle data could be downloaded.`);
+      datasets.forEach(d => usedCoins.add(d.symbol));
+      for (let s = 0; s < chosen.length; s += 1) {
+        const strategy = chosen[s];
+        job.message = `Testing ${strategy.name} on ${timeframe}`;
+        const pool: BacktestTrade[] = [];
+        for (const dataset of datasets) {
+          const trades = await simulateBacktest({
+            candles: dataset.candles,
+            strategy,
+            symbol: dataset.symbol,
+            market: 'spot',
+            timeframe,
+            feePct: BACKTEST_FEE_PCT.spot,
+            slippagePct: BACKTEST_SLIPPAGE_PCT
+          });
+          pool.push(...trades);
+        }
+        for (const days of request.windows) {
+          const from = startedAt - days * DAY_MS;
+          const picked = sequentialReturn(pool.filter(trade => trade.entryTime >= from));
+          rows.push({ strategyId: strategy.id, strategyName: strategy.name, timeframe, days, returnPct: picked.returnPct, trades: picked.trades });
+        }
+        job.progress = Math.round(((t + 0.3 + 0.7 * (s + 1) / chosen.length) / request.timeframes.length) * 100);
+      }
     }
-    job.result = { mode: request.mode, symbol: request.symbol, market: request.market, timeframe: request.timeframe, days: request.days, feePct: request.feePct, slippagePct: request.slippagePct, stepMs: BACKTEST_STEP_MS[request.timeframe] ?? 60_000, results };
+    rows.sort((a, b) => b.returnPct - a.returnPct);
+    job.result = { rows, coins: [...usedCoins].sort(), failedCoins, stepMs: BACKTEST_STEP_MS[request.timeframes[0]] ?? 60_000 };
     job.progress = 100;
     job.message = 'Done';
     job.status = 'done';
@@ -9529,29 +9472,27 @@ async function runBacktestJob(job: BacktestJob, request: BacktestJobRequest) {
 }
 
 app.get('/api/backtest/strategies', requireAuth, (_req, res) => {
-  res.json({ strategies: strategies.map(strategy => ({ id: strategy.id, name: strategy.name, risk: strategy.risk, description: strategy.description })) });
+  res.json({ strategies: allStrategies.map(strategy => ({ id: strategy.id, name: strategy.name, risk: strategy.risk, description: strategy.description })), universe: BACKTEST_UNIVERSE });
 });
 
 app.post('/api/backtest/jobs', requireAuth, (req, res) => {
   const body = req.body ?? {};
-  const mode: BacktestJobRequest['mode'] = body.mode === 'compare' ? 'compare' : 'single';
+  const scope: BacktestJobRequest['scope'] = body.scope === 'universe' ? 'universe' : 'single';
   const symbol = String(body.symbol ?? '').trim().toUpperCase();
-  const market: TradingVenue = body.market === 'futures' ? 'futures' : 'spot';
-  const timeframe = BACKTEST_TIMEFRAMES.find(item => item === body.timeframe) ?? null;
-  const days = Math.min(730, Math.max(7, Math.round(Number(body.days) || 7)));
-  const feePct = market === 'futures' ? BACKTEST_FEE_PCT.futures : BACKTEST_FEE_PCT.spot;
-  const slippagePct = BACKTEST_SLIPPAGE_PCT;
-  const universe = body.universe === true;
-  if (!universe && !BACKTEST_SYMBOL_PATTERN.test(symbol)) {
+  const timeframes = (Array.isArray(body.timeframes) ? body.timeframes : []).filter((item: unknown): item is Timeframe => BACKTEST_TIMEFRAMES.includes(item as Timeframe));
+  const strategyIds = (Array.isArray(body.strategyIds) ? body.strategyIds : []).map((item: unknown) => String(item)).filter((id: string) => allStrategies.some(strategy => strategy.id === id));
+  const windows = (Array.isArray(body.windows) ? body.windows : []).map((item: unknown) => Number(item)).filter((item: number) => BACKTEST_WINDOW_OPTIONS.includes(item));
+  if (scope === 'single' && !BACKTEST_SYMBOL_PATTERN.test(symbol)) {
     res.status(400).json({ ok: false, message: 'Invalid symbol. Use the exchange symbol, for example BTCUSDT.' });
     return;
   }
-  if (!timeframe) {
-    res.status(400).json({ ok: false, message: 'Timeframe must be 1m or 5m.' });
+  if (!timeframes.length || !strategyIds.length || !windows.length) {
+    res.status(400).json({ ok: false, message: 'Choose at least one timeframe, one strategy and one period.' });
     return;
   }
-  if (mode === 'single' && !strategies.some(strategy => strategy.id === body.strategyId)) {
-    res.status(400).json({ ok: false, message: 'Unknown strategy.' });
+  // 1m candles for 50 coins over a month is too much data for one run.
+  if (scope === 'universe' && timeframes.includes('1m') && Math.max(...windows) > 7) {
+    res.status(400).json({ ok: false, message: '1m on all 50 coins supports 1 and 7 days only.' });
     return;
   }
   const cutoff = Date.now() - 30 * 60 * 1000;
@@ -9567,48 +9508,10 @@ app.post('/api/backtest/jobs', requireAuth, (req, res) => {
   const ahead = [...backtestJobs.values()].filter(item => item.status === 'queued' || item.status === 'running').length;
   job.message = ahead === 0 ? 'Starting' : `Waiting for ${ahead} job${ahead > 1 ? 's' : ''} ahead`;
   backtestJobs.set(id, job);
-  const request: BacktestJobRequest = { mode, universe, symbol, market, timeframe, strategyId: String(body.strategyId ?? ''), days, feePct, slippagePct };
+  const request: BacktestJobRequest = { scope, symbol, timeframes, strategyIds, windows };
   // One job at a time keeps the server responsive for live trading.
   backtestQueue = backtestQueue.then(() => runBacktestJob(job, request)).catch(() => undefined);
   res.status(202).json({ ok: true, jobId: id });
-});
-
-// Preloads the 50-coin candle cache in the background so later backtests start at once.
-const backtestWarm = { running: false, market: 'spot' as TradingVenue, timeframes: [] as Timeframe[], days: 0, done: 0, total: 0, failed: 0, startedAt: 0, finishedAt: 0, message: 'Idle' };
-
-app.post('/api/backtest/warm', requireAdmin, (req, res) => {
-  if (backtestWarm.running) {
-    res.status(409).json({ ok: false, message: 'Cache preload is already running.' });
-    return;
-  }
-  const body = req.body ?? {};
-  const market: TradingVenue = body.market === 'futures' ? 'futures' : 'spot';
-  const requested: unknown[] = Array.isArray(body.timeframes) ? body.timeframes : BACKTEST_TIMEFRAMES;
-  const timeframes = requested.filter((item): item is Timeframe => BACKTEST_TIMEFRAMES.includes(item as Timeframe));
-  const days = Math.min(730, Math.max(7, Math.round(Number(body.days) || 30)));
-  Object.assign(backtestWarm, { running: true, market, timeframes, days, done: 0, total: timeframes.length * BACKTEST_UNIVERSE.length, failed: 0, startedAt: Date.now(), finishedAt: 0, message: 'Starting' });
-  (async () => {
-    for (const timeframe of timeframes) {
-      backtestWarm.message = `Loading ${timeframe}`;
-      await mapWithLimit(BACKTEST_UNIVERSE, 5, async symbol => {
-        try {
-          await loadBacktestCandles(market, symbol, timeframe, days);
-        } catch {
-          backtestWarm.failed += 1;
-        }
-        backtestWarm.done += 1;
-      });
-    }
-  })().catch(() => undefined).finally(() => {
-    backtestWarm.running = false;
-    backtestWarm.finishedAt = Date.now();
-    backtestWarm.message = 'Done';
-  });
-  res.status(202).json({ ok: true });
-});
-
-app.get('/api/backtest/warm', requireAuth, (_req, res) => {
-  res.json({ ok: true, warm: backtestWarm });
 });
 
 app.get('/api/backtest/jobs/:id', requireAuth, (req, res) => {
