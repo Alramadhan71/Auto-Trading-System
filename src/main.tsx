@@ -3718,13 +3718,17 @@ function SidebarAvatarCropper({ editor }: { editor: ReturnType<typeof useSidebar
 
 type BacktestTimeframe = '1m' | '5m' | '10m' | '15m' | '1h' | '2h' | '4h' | '1d';
 type BacktestRow = { strategyId: string; strategyName: string; timeframe: BacktestTimeframe; days: number; returnPct: number; trades: number; avgBars: number };
-type BacktestJobResult = { rows: BacktestRow[]; coins: string[]; failedCoins: number; stepMs: number };
+type BacktestTradeView = { symbol: string; entryTime: number; exitTime: number; entry: number; exit: number; exitReason: string; bars: number; netPct: number; capital: number };
+type BacktestJobResult ={ rows: BacktestRow[]; coins: string[]; failedCoins: number; stepMs: number };
 type BacktestJobView = { id: string; status: 'queued' | 'running' | 'done' | 'error'; progress: number; message: string; error?: string; result?: BacktestJobResult };
 
 const BACKTEST_TIMEFRAMES: BacktestTimeframe[] = ['1m', '5m', '10m', '15m', '1h', '2h', '4h', '1d'];
 const BACKTEST_PERIODS = [{ days: 1, label: '1 day (last 24h)' }, { days: 7, label: '7 days' }, { days: 30, label: '30 days' }];
 
 const backtestPct = (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`;
+const backtestDate = (value: number) => new Date(value).toISOString().slice(0, 16).replace('T', ' ');
+const BACKTEST_REASON: Record<string, string> = { stop: 'Stop', target: 'Target', timeout: 'Time limit' };
+const fmtPrice = (value: number) => (value >= 1 ? value.toLocaleString('en-US', { maximumFractionDigits: 4 }) : value.toPrecision(4));
 const backtestUsd = (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(2)} USDT`;
 const backtestDuration = (ms: number) => { const minutes = ms / 60000; if (minutes < 60) return `~${Math.round(minutes)} min`; const hours = minutes / 60; if (hours < 48) return `~${hours.toFixed(1)} h`; return `~${(hours / 24).toFixed(1)} days`; };
 const toggleItem = <T,>(list: T[], value: T, set: (next: T[]) => void) => set(list.includes(value) ? list.filter(item => item !== value) : [...list, value]);
@@ -3833,6 +3837,75 @@ function BacktestTopCards({ row }: { row: BacktestRow }) {
     <p className="backtest-note">{`Top result: ${row.strategyName} · ${row.timeframe} · ${periodText}`}</p>
   </div>;
 }
+function BacktestTradesDetail({ title, trades, total, loading, error, stepMs, onClose }: { title: string; trades: BacktestTradeView[]; total: number; loading: boolean; error: string; stepMs: number; onClose: () => void }) {
+  const PAGE_SIZE = 25;
+  const [page, setPage] = useState(0);
+  const [sortKey, setSortKey] = useState<'entryTime' | 'bars' | 'netPct' | 'capital'>('entryTime');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
+  const sorted = useMemo(() => [...trades].sort((a, b) => (a[sortKey] - b[sortKey]) * (sortDir === 'asc' ? 1 : -1)), [trades, sortKey, sortDir]);
+  const pages = Math.max(1, Math.ceil(sorted.length / PAGE_SIZE));
+  const current = sorted.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE);
+  const sortBy = (key: typeof sortKey) => {
+    if (key === sortKey) setSortDir(direction => (direction === 'asc' ? 'desc' : 'asc'));
+    else { setSortKey(key); setSortDir('asc'); }
+    setPage(0);
+  };
+  const header = (key: typeof sortKey, text: string) => <th className="backtest-sortable" onClick={() => sortBy(key)}>
+    {text}{sortKey === key ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''}
+  </th>;
+  const exportCsv = () => {
+    const lines = [
+      'Coin,Entry time,Exit time,Entry,Exit,Exit reason,Duration (min),Net %,Capital (USDT)',
+      ...sorted.map(trade => [trade.symbol, backtestDate(trade.entryTime), backtestDate(trade.exitTime), trade.entry, trade.exit, BACKTEST_REASON[trade.exitReason] ?? trade.exitReason, Math.round(trade.bars * stepMs / 60000), trade.netPct.toFixed(4), trade.capital.toFixed(4)].join(','))
+    ];
+    const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'backtest-trades.csv';
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+  return <div className="backtest-trades">
+    <div className="backtest-trades-head">
+      <strong>{title}</strong>
+      <div>
+        <button type="button" className="backtest-btn secondary" onClick={exportCsv} disabled={!trades.length}>Export CSV</button>
+        <button type="button" className="backtest-btn secondary" onClick={onClose}>Close</button>
+      </div>
+    </div>
+    {loading && <p className="backtest-note">Loading trades...</p>}
+    {error && <p className="notifications-clear-error" role="alert">{error}</p>}
+    {!loading && !error && trades.length === 0 && <p className="backtest-note">No trades in this period.</p>}
+    {trades.length > 0 && <>
+      <div className="backtest-trades-scroll">
+        <table className="backtest-table backtest-trades-table">
+          <thead><tr>
+            <th>#</th><th>Coin</th>{header('entryTime', 'Entry time')}<th>Exit time</th><th>Entry</th><th>Exit</th><th>Exit reason</th>{header('bars', 'Duration')}{header('netPct', 'Net %')}{header('capital', 'Capital (USDT)')}
+          </tr></thead>
+          <tbody>{current.map((trade, index) => <tr key={`${trade.symbol}-${trade.entryTime}-${index}`}>
+            <td>{page * PAGE_SIZE + index + 1}</td>
+            <td>{trade.symbol}</td>
+            <td>{backtestDate(trade.entryTime)}</td>
+            <td>{backtestDate(trade.exitTime)}</td>
+            <td>{fmtPrice(trade.entry)}</td>
+            <td>{fmtPrice(trade.exit)}</td>
+            <td>{BACKTEST_REASON[trade.exitReason] ?? trade.exitReason}</td>
+            <td>{backtestDuration(trade.bars * stepMs)}</td>
+            <td className={trade.netPct >= 0 ? 'good' : 'bad'}>{backtestPct(trade.netPct)}</td>
+            <td>{trade.capital.toFixed(2)}</td>
+          </tr>)}</tbody>
+        </table>
+      </div>
+      <div className="backtest-pager">
+        <button type="button" onClick={() => setPage(current => current - 1)} disabled={page === 0}>‹</button>
+        <span>{`${page + 1} / ${pages}`}</span>
+        <button type="button" onClick={() => setPage(current => current + 1)} disabled={page >= pages - 1}>›</button>
+      </div>
+      {total > trades.length && <p className="backtest-note">{`Showing the first ${trades.length} of ${total} trades.`}</p>}
+    </>}
+  </div>;
+}
+
 function BacktestPanel() {
   const [strategies, setStrategies] = useState<{ id: string; name: string }[]>([]);
   const [universe, setUniverse] = useState<string[]>([]);
@@ -3846,6 +3919,8 @@ function BacktestPanel() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [failures, setFailures] = useState(0);
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const [tradeState, setTradeState] = useState<{ loading: boolean; total: number; trades: BacktestTradeView[]; error: string }>({ loading: false, total: 0, trades: [], error: '' });
   const isRunning = job?.status === 'queued' || job?.status === 'running';
 
   useEffect(() => {
@@ -3881,6 +3956,21 @@ function BacktestPanel() {
     }, failures ? 2000 : 1000);
     return () => window.clearTimeout(timer);
   }, [job, failures]);
+
+  const rowKey = (row: BacktestRow) => `${row.strategyId}|${row.timeframe}|${row.days}`;
+  const openTrades = (row: BacktestRow) => {
+    const key = rowKey(row);
+    if (openKey === key) {
+      setOpenKey(null);
+      return;
+    }
+    if (!job?.id) return;
+    setOpenKey(key);
+    setTradeState({ loading: true, total: 0, trades: [], error: '' });
+    api<{ ok: boolean; total: number; trades: BacktestTradeView[] }>(`/api/backtest/jobs/${job.id}/trades?strategyId=${encodeURIComponent(row.strategyId)}&timeframe=${row.timeframe}&days=${row.days}`)
+      .then(response => setTradeState({ loading: false, total: response.total, trades: response.trades, error: '' }))
+      .catch(() => setTradeState({ loading: false, total: 0, trades: [], error: 'Could not load trades for this result.' }));
+  };
 
   const start = async () => {
     setError('');
@@ -3932,12 +4022,29 @@ function BacktestPanel() {
     {rows && rows.length > 0 && <BacktestTopCards row={rows[0]} />}
     {rows && rows.length > 0 && <table className="backtest-table backtest-compare">
       <thead><tr><th>Strategy</th><th>Trades</th><th>Avg duration</th><th>Net (from 100 USDT)</th></tr></thead>
-      <tbody>{rows.map(row => <tr key={`${row.strategyId}-${row.timeframe}-${row.days}`}>
-        <td><strong>{row.strategyName}</strong><small className="backtest-row-sub">{`${row.timeframe} · ${BACKTEST_PERIODS.find(item => item.days === row.days)?.label ?? row.days}`}</small></td>
-        <td>{row.trades}</td>
-        <td>{row.trades ? backtestDuration(row.avgBars * BACKTEST_STEP_MS[row.timeframe]) : '-'}</td>
-        <td className={row.returnPct >= 0 ? 'good' : 'bad'}>{`${backtestUsd(row.returnPct)} · ${backtestPct(row.returnPct)}`}</td>
-      </tr>)}</tbody>
+      <tbody>{rows.map(row => {
+        const key = rowKey(row);
+        const open = openKey === key;
+        return <React.Fragment key={key}>
+          <tr className={`backtest-row-clickable${open ? ' open' : ''}`} onClick={() => openTrades(row)}>
+            <td><strong>{row.strategyName}</strong><small className="backtest-row-sub">{`${row.timeframe} · ${BACKTEST_PERIODS.find(item => item.days === row.days)?.label ?? row.days}`}</small></td>
+            <td>{row.trades}</td>
+            <td>{row.trades ? backtestDuration(row.avgBars * BACKTEST_STEP_MS[row.timeframe]) : '-'}</td>
+            <td className={row.returnPct >= 0 ? 'good' : 'bad'}>{`${backtestUsd(row.returnPct)} · ${backtestPct(row.returnPct)}`}</td>
+          </tr>
+          {open && <tr className="backtest-detail-row"><td colSpan={4}>
+            <BacktestTradesDetail
+              title={`${row.strategyName} · ${row.timeframe} · ${BACKTEST_PERIODS.find(item => item.days === row.days)?.label ?? row.days}`}
+              trades={tradeState.trades}
+              total={tradeState.total}
+              loading={tradeState.loading}
+              error={tradeState.error}
+              stepMs={BACKTEST_STEP_MS[row.timeframe]}
+              onClose={() => setOpenKey(null)}
+            />
+          </td></tr>}
+        </React.Fragment>;
+      })}</tbody>
     </table>}
   </section>;
 }

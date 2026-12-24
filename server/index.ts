@@ -9400,6 +9400,9 @@ type BacktestJob = {
 };
 
 const backtestJobs = new Map<string, BacktestJob>();
+type BacktestTradeRow = { symbol: string; entryTime: number; exitTime: number; entry: number; exit: number; exitReason: string; bars: number; netPct: number; capital: number };
+// Trade details per job, kept in memory. Key: strategyId|timeframe|days.
+const backtestTradeDetails = new Map<string, Map<string, { total: number; trades: BacktestTradeRow[] }>>();
 let backtestQueue: Promise<void> = Promise.resolve();
 
 // The 50 most liquid USDT spot pairs (stablecoins, tokenized stocks, gold and leveraged tokens removed).
@@ -9409,24 +9412,26 @@ const BACKTEST_WINDOW_OPTIONS = [1, 7, 30];
 const DAY_MS = 86_400_000;
 
 // Compounds trades one at a time across all coins: full capital each trade, a new trade only after the previous one closed.
-function sequentialReturn(trades: BacktestTrade[]) {
+function sequentialReturn<T extends BacktestTrade>(trades: T[]) {
   const sorted = [...trades].sort((a, b) => a.entryTime - b.entryTime);
   let capital = 100;
   let lastExit = -Infinity;
-  let count = 0;
   let barsTotal = 0;
+  const taken: (T & { capital: number })[] = [];
   for (const trade of sorted) {
     if (trade.entryTime < lastExit) continue;
     capital *= 1 + trade.netPct / 100;
     lastExit = trade.exitTime;
-    count += 1;
     barsTotal += trade.bars;
+    taken.push({ ...trade, capital });
   }
-  return { returnPct: capital - 100, trades: count, avgBars: count ? barsTotal / count : 0 };
+  const count = taken.length;
+  return { returnPct: capital - 100, trades: count, avgBars: count ? barsTotal / count : 0, taken };
 }
-
 async function runBacktestJob(job: BacktestJob, request: BacktestJobRequest) {
   job.status = 'running';
+  const details = new Map<string, { total: number; trades: BacktestTradeRow[] }>();
+  backtestTradeDetails.set(job.id, details);
   try {
     const chosen = allStrategies.filter(strategy => request.strategyIds.includes(strategy.id));
     if (!chosen.length) throw new Error('Choose at least one strategy.');
@@ -9464,7 +9469,7 @@ async function runBacktestJob(job: BacktestJob, request: BacktestJobRequest) {
       for (let s = 0; s < chosen.length; s += 1) {
         const strategy = chosen[s];
         job.message = `Testing ${strategy.name} on ${timeframe}`;
-        const pool: BacktestTrade[] = [];
+        const pool: (BacktestTrade & { symbol: string })[] = [];
         for (const dataset of datasets) {
           const trades = await simulateBacktest({
             candles: dataset.candles,
@@ -9475,12 +9480,14 @@ async function runBacktestJob(job: BacktestJob, request: BacktestJobRequest) {
             feePct: BACKTEST_FEE_PCT.spot,
             slippagePct: BACKTEST_SLIPPAGE_PCT
           });
-          pool.push(...trades);
+          pool.push(...trades.map(trade => ({ ...trade, symbol: dataset.symbol })));
         }
         for (const days of request.windows) {
           const from = startedAt - days * DAY_MS;
           const picked = sequentialReturn(pool.filter(trade => trade.entryTime >= from));
           rows.push({ strategyId: strategy.id, strategyName: strategy.name, timeframe, days, returnPct: picked.returnPct, trades: picked.trades, avgBars: picked.avgBars });
+          const detailRows = picked.taken.slice(0, 500).map(trade => ({ symbol: trade.symbol, entryTime: trade.entryTime, exitTime: trade.exitTime, entry: trade.entry, exit: trade.exit, exitReason: trade.exitReason, bars: trade.bars, netPct: trade.netPct, capital: trade.capital }));
+          details.set(`${strategy.id}|${timeframe}|${days}`, { total: picked.taken.length, trades: detailRows });
         }
         job.progress = Math.round(((t + 0.3 + 0.7 * (s + 1) / chosen.length) / request.timeframes.length) * 100);
         // Show what is finished so far; the table fills in as each strategy completes.
@@ -9526,7 +9533,7 @@ app.post('/api/backtest/jobs', requireAuth, (req, res) => {
   }
   const cutoff = Date.now() - 30 * 60 * 1000;
   for (const [id, job] of backtestJobs) {
-    if ((job.status === 'done' || job.status === 'error') && job.createdAt < cutoff) backtestJobs.delete(id);
+    if ((job.status === 'done' || job.status === 'error') && job.createdAt < cutoff) { backtestJobs.delete(id); backtestTradeDetails.delete(id); }
   }
   if (backtestJobs.size >= 50) {
     res.status(429).json({ ok: false, message: 'Too many backtest jobs. Try again in a few minutes.' });
@@ -9541,6 +9548,17 @@ app.post('/api/backtest/jobs', requireAuth, (req, res) => {
   // One job at a time keeps the server responsive for live trading.
   backtestQueue = backtestQueue.then(() => runBacktestJob(job, request)).catch(() => undefined);
   res.status(202).json({ ok: true, jobId: id });
+});
+
+app.get('/api/backtest/jobs/:id/trades', requireAuth, (req, res) => {
+  const details = backtestTradeDetails.get(String(req.params.id));
+  const key = `${String(req.query.strategyId ?? '')}|${String(req.query.timeframe ?? '')}|${String(req.query.days ?? '')}`;
+  const found = details?.get(key);
+  if (!found) {
+    res.status(404).json({ ok: false, message: 'Trades not found for this run.' });
+    return;
+  }
+  res.json({ ok: true, total: found.total, trades: found.trades });
 });
 
 app.get('/api/backtest/jobs/:id', requireAuth, (req, res) => {

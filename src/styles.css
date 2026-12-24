@@ -24368,3 +24368,15 @@ body,
 .backtest-select-item { width: 100%; border: 0; background: transparent; color: var(--text); font: inherit; text-align: left; }
 .backtest-select-item.selected { background: var(--accent); color: #fff; font-weight: 600; }
 .backtest-row-sub { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.backtest-row-clickable { cursor: pointer; }
+.backtest-row-clickable:hover, .backtest-row-clickable.open { background: var(--hover); }
+.backtest-detail-row > td { padding: 10px !important; background: var(--panel-soft); }
+.backtest-trades { display: grid; gap: 10px; }
+.backtest-trades-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+.backtest-trades-head > div { display: flex; gap: 8px; }
+.backtest-trades-scroll { overflow-x: auto; }
+.backtest-trades-table td, .backtest-trades-table th { white-space: nowrap; }
+.backtest-sortable { cursor: pointer; user-select: none; }
+.backtest-pager { display: flex; justify-content: center; align-items: center; gap: 12px; }
+.backtest-pager button { min-width: 36px; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--panel-strong); color: var(--text); cursor: pointer; }
+.backtest-pager button:disabled { opacity: 0.4; cursor: default; }
