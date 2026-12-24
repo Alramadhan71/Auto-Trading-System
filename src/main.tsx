@@ -3,7 +3,7 @@ import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'r
 import { createRoot } from 'react-dom/client';
 import { Activity, AlertCircle, ArrowDownRight, ArrowUpRight, BarChart3, Bell, Bot, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ExternalLink, Eye, EyeOff, Flame, FlaskConical, Gauge, Globe2, Home, KeyRound, Landmark, LogIn, LogOut, Moon, Newspaper, Search, Send, ShieldAlert, Sparkles, Sun, Target, TrendingUp, UserCog, Users, Wallet } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { AreaSeries, CandlestickSeries, createChart, createSeriesMarkers, LineStyle, type CandlestickData, type IChartApi, type ISeriesApi, type UTCTimestamp } from 'lightweight-charts';
+import { CandlestickSeries, createChart, createSeriesMarkers, LineStyle, type CandlestickData, type IChartApi, type ISeriesApi, type UTCTimestamp } from 'lightweight-charts';
 import './styles.css';
 
 type Risk = 'medium' | 'high';
@@ -742,7 +742,7 @@ const averageMinutes = (values: number[]) => values.length ? values.reduce((sum,
 
 const activeExitModeOptions: ('all' | ExitMode)[] = ['all', 'strategy-defined'];
 
-type SimulationExperimentId = 'experiment-1' | 'experiment-2' | 'experiment-3' | 'experiment-4';
+type SimulationExperimentId = 'experiment-1' | 'experiment-2' | 'experiment-3' | 'experiment-4' | 'experiment-5';
 type SimulationLedgerId = 'all-strategies' | SimulationExperimentId;
 type SimulationViewId = SimulationLedgerId | 'compare';
 
@@ -750,7 +750,8 @@ const simulationExperiments: { id: SimulationExperimentId; name: string; methodo
   { id: 'experiment-1', name: 'Demo Trading 1', methodology: 'Baseline replay for generated trades before applying specialized experiment filters.' },
   { id: 'experiment-2', name: 'Demo Trading 2', methodology: 'Medium-risk signals with confidence at 68% or higher and risk capped at 1.6%.' },
   { id: 'experiment-3', name: 'Demo Trading 3', methodology: 'Momentum-biased sample using high-risk signals, profit targets from 2.2%, or reward multiples from 2.4R.' },
-  { id: 'experiment-4', name: 'Demo Trading 4', methodology: 'Controlled-risk sample capped at 1.2% risk with at least 1.8R reward and 62% confidence.' }
+  { id: 'experiment-4', name: 'Demo Trading 4', methodology: 'Controlled-risk sample capped at 1.2% risk with at least 1.8R reward and 62% confidence.' },
+  { id: 'experiment-5', name: 'Demo Trading 5', methodology: 'Custom demo: coins, timeframe and strategy are set in Demo Settings.' }
 ];
 
 const simulationNavItems: { id: SimulationViewId; name: string }[] = [
@@ -759,11 +760,34 @@ const simulationNavItems: { id: SimulationViewId; name: string }[] = [
   ...simulationExperiments
 ];
 
-function simulationExperimentSignalMatches(experimentId: SimulationLedgerId, signal: Signal, strategyRiskMap: Map<string, Risk>) {
+// Demo profiles are spot only, with virtual capital that starts at 1000 USDT and moves with every closed trade.
+// Each profile keeps its own settings: any number of coins, one timeframe and one strategy.
+const DEMO_CAPITAL_USDT = 1000;
+const DEMO_SETTINGS_KEY = 'demoProfileSettings';
+const DEMO_TIMEFRAMES: Timeframe[] = ['1m', '5m', '10m', '15m', '1h', '2h', '4h', '1d'];
+type DemoProfileSettings = { coins: string[]; timeframe: Timeframe; strategyId: string };
+type DemoSettingsMap = Partial<Record<SimulationExperimentId, DemoProfileSettings>>;
+function loadDemoSettings(): DemoSettingsMap {
+  try {
+    return JSON.parse(localStorage.getItem(DEMO_SETTINGS_KEY) ?? '{}') as DemoSettingsMap;
+  } catch {
+    return {};
+  }
+}
+function demoSettingsFor(map: DemoSettingsMap | undefined, id: SimulationExperimentId, fallbackStrategyId: string): DemoProfileSettings {
+  return map?.[id] ?? { coins: ['BTCUSDT'], timeframe: '1m', strategyId: fallbackStrategyId };
+}
+
+function simulationExperimentSignalMatches(experimentId: SimulationLedgerId, signal: Signal, strategyRiskMap: Map<string, Risk>, settings?: DemoProfileSettings) {
+  if (signal.market !== 'spot') return false;
+  if (settings) {
+    if (signal.timeframe !== settings.timeframe) return false;
+    if (settings.strategyId && signal.strategyId !== settings.strategyId) return false;
+    if (settings.coins.length > 0 && !settings.coins.includes(signal.symbol)) return false;
+  }
   const risk = strategyRiskMap.get(signal.strategyId) ?? 'medium';
   const rewardMultiple = signal.riskPct > 0 ? signal.expectedProfitPct / signal.riskPct : Infinity;
-  if (experimentId === 'all-strategies') return true;
-  if (experimentId === 'experiment-1') return true;
+  if (experimentId === 'all-strategies' || experimentId === 'experiment-1' || experimentId === 'experiment-5') return true;
   if (experimentId === 'experiment-2') return risk === 'medium' && signal.confidence >= 68 && signal.riskPct <= 1.6;
   if (experimentId === 'experiment-3') return risk === 'high' || signal.expectedProfitPct >= 2.2 || rewardMultiple >= 2.4;
   return signal.riskPct <= 1.2 && rewardMultiple >= 1.8 && signal.confidence >= 62;
@@ -1490,6 +1514,13 @@ function App() {
           openSymbolChart={openSymbolChart}
         />}
         {page === 'dashboard' && hasWorkspaceSession && <DashboardPage
+          stats={deferredStats}
+          signals={deferredSignals}
+          tickers={tickers}
+          futuresTickers={futuresTickers}
+          notifications={deferredNotifications}
+          selected={selected}
+          dashboard={dashboard}
           activeName={appSessionUser?.username || appSessionUser?.name || 'Trader'}
           roleLabel={appSessionUser?.role === 'admin' ? 'Admin' : 'User'}
           marketLabel={marketLabel}
@@ -3907,63 +3938,7 @@ function BacktestChartModal({ trades, timeframe, focus, onClose }: { trades: Bac
   </div>, document.body);
 }
 
-// Portfolio growth for the demo: balance after every closed trade, starting from the demo capital.
-function BacktestEquityChart({ trades, base, total }: { trades: BacktestTradeView[]; base: number; total: number }) {
-  const containerRef = useRef<HTMLDivElement | null>(null);
-  const sorted = useMemo(() => [...trades].sort((a, b) => a.exitTime - b.exitTime), [trades]);
-  const finalValue = sorted.length ? base * sorted[sorted.length - 1].capital / 100 : base;
-  useEffect(() => {
-    const container = containerRef.current;
-    if (!container || sorted.length === 0) return;
-    const cssVar = (name: string, fallback: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
-    const border = cssVar('--border', '#334155');
-    const up = cssVar('--success', '#00b894');
-    const down = cssVar('--danger', '#ff4d5a');
-    const finalColor = finalValue >= base ? up : down;
-    const chart = createChart(container, {
-      width: container.clientWidth,
-      height: container.clientHeight,
-      layout: { background: { color: 'transparent' }, textColor: cssVar('--soft-text', '#d1d5db') },
-      grid: { vertLines: { visible: false }, horzLines: { color: colorMixFallback(border, '22') } },
-      rightPriceScale: { borderColor: colorMixFallback(border, '55') },
-      timeScale: { borderColor: colorMixFallback(border, '55'), timeVisible: true, secondsVisible: false },
-      crosshair: { mode: 0 }
-    });
-    const series = chart.addSeries(AreaSeries, {
-      lineColor: finalColor,
-      topColor: colorMixFallback(finalColor, '44'),
-      bottomColor: colorMixFallback(finalColor, '04'),
-      lineWidth: 2,
-      priceFormat: { type: 'price', precision: 2, minMove: 0.01 }
-    });
-    // One point per second, sorted by time. The first point is the starting capital at the first entry.
-    const points = new Map<number, number>();
-    points.set(Math.floor(sorted[0].entryTime / 1000), base);
-    for (const trade of sorted) points.set(Math.floor(trade.exitTime / 1000), base * trade.capital / 100);
-    series.setData([...points.entries()].sort((a, b) => a[0] - b[0]).map(([time, value]) => ({ time: time as UTCTimestamp, value })));
-    chart.timeScale().fitContent();
-    const resize = new ResizeObserver(entries => {
-      const rect = entries[0]?.contentRect;
-      if (rect) chart.applyOptions({ width: rect.width, height: rect.height });
-    });
-    resize.observe(container);
-    return () => {
-      resize.disconnect();
-      chart.remove();
-    };
-  }, [sorted, base, finalValue]);
-  const gain = finalValue - base;
-  return <div className="backtest-equity-card">
-    <div className="backtest-equity-head">
-      <strong>Portfolio growth</strong>
-      <span className={gain >= 0 ? 'good' : 'bad'}>{`${base.toFixed(2)} → ${finalValue.toFixed(2)} USDT (${gain >= 0 ? '+' : ''}${gain.toFixed(2)})`}</span>
-    </div>
-    <div className="backtest-equity-body" ref={containerRef} />
-    {total > trades.length && <p className="backtest-note">{`Curve uses the first ${trades.length} of ${total} trades.`}</p>}
-  </div>;
-}
-
-function BacktestPanel({ mode = 'backtest' }: { mode?: 'backtest' | 'demo' }) {
+function BacktestPanel() {
   const [strategies, setStrategies] = useState<{ id: string; name: string }[]>([]);
   const [universe, setUniverse] = useState<string[]>([]);
   const [catalog, setCatalog] = useState<string[]>([]);
@@ -3972,10 +3947,7 @@ function BacktestPanel({ mode = 'backtest' }: { mode?: 'backtest' | 'demo' }) {
   const [timeframes, setTimeframes] = useState<BacktestTimeframe[]>(['1m']);
   const [strategyIds, setStrategyIds] = useState<string[]>([]);
   const [windows, setWindows] = useState<number[]>([1]);
-  // Demo mode uses virtual capital; the backtest keeps its 100 USDT base.
-  const isDemo = mode === 'demo';
-  const [demoCapital, setDemoCapital] = useState(1000);
-  const base = isDemo ? demoCapital : 100;
+  const base = 100;
   const [job, setJob] = useState<BacktestJobView | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -4081,9 +4053,7 @@ function BacktestPanel({ mode = 'backtest' }: { mode?: 'backtest' | 'demo' }) {
   const estimate = timeframes.length && windows.length ? estimateBacktest(coinCount, timeframes, maxDays) : null;
 
   return <section className="panel backtest-panel">
-    <div className="section-title">{isDemo
-      ? <><h2>Demo Trading</h2><p>Spot only. Real Binance prices with virtual capital: every trade uses the full balance, compounding trade by trade. Fees and slippage included.</p></>
-      : <><h2>Strategy Backtest</h2><p>Spot only. Ranked by return: full capital per trade, compounding trade by trade. Fees and slippage included.</p></>}</div>
+    <div className="section-title"><h2>Strategy Backtest</h2><p>Spot only. Ranked by return: full capital per trade, compounding trade by trade. Fees and slippage included.</p></div>
     <div className="backtest-form">
       <LedgerOptionDropdown label="Coins" value={scope} options={[{ value: 'single', label: 'One coin' }, { value: 'universe', label: 'All 50 coins' }]} onChange={setScope} />
       {scope === 'single'
@@ -4092,14 +4062,10 @@ function BacktestPanel({ mode = 'backtest' }: { mode?: 'backtest' | 'demo' }) {
       <BacktestMultiSelect<BacktestTimeframe> label="Timeframes" options={BACKTEST_TIMEFRAMES.map(item => ({ value: item, label: item }))} selected={timeframes} onChange={setTimeframes} allLabel="All timeframes" />
       <BacktestMultiSelect<string> label="Strategies" options={strategies.map(item => ({ value: item.id, label: item.name }))} selected={strategyIds} onChange={setStrategyIds} allLabel="All strategies" />
       <BacktestMultiSelect<number> label="Period" options={BACKTEST_PERIODS.map(item => ({ value: item.days, label: item.label }))} selected={windows} onChange={setWindows} allLabel="All periods" />
-      {isDemo && <label>
-        <span className="backtest-select-label">Demo capital (USDT)</span>
-        <input type="number" min={10} step={10} value={demoCapital} onChange={event => setDemoCapital(Math.max(10, Number(event.target.value) || 0))} />
-      </label>}
     </div>
     <div className="backtest-actions">
       <span className="backtest-estimate">{estimate ? `~${estimate.requests.toLocaleString('en-US')} requests · about ${estimate.seconds} s` : 'Choose at least one timeframe and one period'}</span>
-      <button type="button" className="backtest-btn" onClick={start} disabled={!canRun}>{isDemo ? 'Run demo' : 'Run backtest'}</button>
+      <button type="button" className="backtest-btn" onClick={start} disabled={!canRun}>Run backtest</button>
     </div>
     {heavy && <p className="backtest-note backtest-warn">1m supports 1 and 7 days only. Remove the longer periods or the 1m timeframe.</p>}
     {error && <p className="notifications-clear-error" role="alert">{error}</p>}
@@ -4107,7 +4073,6 @@ function BacktestPanel({ mode = 'backtest' }: { mode?: 'backtest' | 'demo' }) {
     {job?.status === 'error' && <p className="notifications-clear-error" role="alert">{job.error}</p>}
     {job?.result && <p className="backtest-note">{job.status === 'done' ? 'Final results' : 'Partial results, still running'} · Coins used: {job.result.coins.length}{job.result.failedCoins ? ` · skipped (no data): ${job.result.failedCoins}` : ''}</p>}
     {selectedRow && <BacktestTopCards row={selectedRow} base={base} />}
-    {isDemo && tradeState.trades.length > 0 && <BacktestEquityChart trades={tradeState.trades} base={base} total={tradeState.total} />}
     {job?.status === 'done' && selectedRow && <BacktestTradesDetail
       selector={<LedgerOptionDropdown<string>
         label="Showing trades for"
@@ -7352,77 +7317,6 @@ function AutoTradePage({
             </div>}
           </section>}
           {portfolioWorkspaceTab === 'ledger' && <>
-          <div className="portfolio-detail-grid">
-            <section className="portfolio-card portfolio-rejected-full">
-              {!livePortfolioLoading && <div className="trade-ledger-shell portfolio-ledger-shell">
-                <div className="trade-ledger-toolbar portfolio-ledger-toolbar">
-                  <strong className="portfolio-ledger-title">{autoMode === 'shadow' ? 'Rejected Shadow Trades' : 'Rejected Live Trades'}</strong>
-                  <div className="portfolio-kind-menu">
-                    {([
-                      ['all', 'All Rejected'],
-                      ['test', 'Test Rejected'],
-                      ['live', 'Live Rejected']
-                    ] as const).map(([kind, label]) => <button
-                      key={kind}
-                      type="button"
-                      className={portfolioRejectedKind === kind ? 'active' : ''}
-                      onClick={() => setPortfolioRejectedKind(kind)}
-                    >
-                      {label}
-                    </button>)}
-                  </div>
-                  <div className="ledger-search-input trade-ledger-search portfolio-ledger-search">
-                    <Search size={16} />
-                    <input
-                      type="search"
-                      value={portfolioRejectedTradeQuery}
-                      onChange={event => setPortfolioRejectedTradeQuery(event.target.value)}
-                      placeholder="Search rejected trade number: T-0002B"
-                      spellCheck={false}
-                      autoComplete="off"
-                    />
-                    {portfolioRejectedTradeQuery && <button
-                      type="button"
-                      className="ledger-search-clear"
-                      onClick={() => setPortfolioRejectedTradeQuery('')}
-                    >
-                      Clear
-                    </button>}
-                  </div>
-                </div>
-                {effectivePrivateRejectedRows.length === 0 ? <p className="empty portfolio-ledger-empty">No rejected trades in this selection yet.</p> : <div className="trade-ledger-scroll portfolio-ledger-scroll">
-                  <table className="trade-ledger trade-ledger-body portfolio-rejected-table">
-                    <thead>
-                      <tr>
-                        <th>Trade</th>
-                        <th>Symbol</th>
-                        <th>Strategy</th>
-                        <th>Status</th>
-                        <th>Side</th>
-                        <th>Venue</th>
-                        <th>Rejected Reason</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {effectivePrivateRejectedRows.map(row => <tr key={`portfolio-rejected-${row.id}`}>
-                        <td>{formatTradeLabel(row.id)}</td>
-                        <td><strong>{row.symbol}</strong></td>
-                        <td><span className="strategy-cell">{row.strategyName}</span></td>
-                        <td><span className="status-pill loss">{String(row.status).replace(/_/g, ' ').toUpperCase()}</span></td>
-                        <td><SideBadge side={row.side} /></td>
-                        <td><span className="ledger-venue-cell"><strong>{row.venueLabel}</strong></span></td>
-                        <td>
-                          <span className="portfolio-rejected-reason">
-                            {row.failedRules.map(rule => <b key={`${row.id}-${rule}`}>{formatFailedRuleLabel(rule)}</b>)}
-                          </span>
-                        </td>
-                      </tr>)}
-                      </tbody>
-                    </table>
-                </div>}
-              </div>}
-            </section>
-          </div>
           </>}
       </section>}
 
@@ -7849,6 +7743,13 @@ function AutoTradePage({
 }
 
 function DashboardPage({
+  stats,
+  signals,
+  tickers,
+  futuresTickers,
+  notifications,
+  selected,
+  dashboard,
   activeName,
   roleLabel,
   marketLabel,
@@ -7857,6 +7758,13 @@ function DashboardPage({
   onLogout,
   logoutBusy
 }: {
+  stats: Stat[];
+  signals: Signal[];
+  tickers: Map<string, Ticker>;
+  futuresTickers: Map<string, Ticker>;
+  notifications: Notification[];
+  selected: Set<string>;
+  dashboard: DashboardPayload;
   activeName: string;
   roleLabel: string;
   marketLabel: string;
@@ -7865,14 +7773,28 @@ function DashboardPage({
   onLogout: () => void;
   logoutBusy: boolean;
 }) {
+  const [commandRange, setCommandRange] = useState<PerformanceRange>('24h');
+  const [commandCustomFrom, setCommandCustomFrom] = useState(() => toDateInput(Date.now() - 7 * 24 * 60 * 60 * 1000));
+  const [commandCustomTo, setCommandCustomTo] = useState(() => toDateInput(Date.now()));
+  const [dashboardWorkspaceTab, setDashboardWorkspaceTab] = useState<'ledger' | 'compare' | 'options' | 'routing' | 'performance' | 'notifications'>('ledger');
+  const [activeSimulationLedgerId, setActiveSimulationLedgerId] = useState<SimulationLedgerId>('all-strategies');
+  const [demoSettings, setDemoSettings] = useState<DemoSettingsMap>(loadDemoSettings);
+  useEffect(() => { localStorage.setItem(DEMO_SETTINGS_KEY, JSON.stringify(demoSettings)); }, [demoSettings]);
+  const updateDemoProfile = (id: SimulationExperimentId, next: DemoProfileSettings) => setDemoSettings(prev => ({ ...prev, [id]: next }));
+  const [dashboardSidebarOpen, setDashboardSidebarOpen] = useState({ profiles: true, analysis: true });
   const avatarEditor = useSidebarAvatarEditor();
+  const selectDashboardTab = (tab: typeof dashboardWorkspaceTab) => {
+    setDashboardWorkspaceTab(tab);
+    if (tab === 'ledger' || tab === 'compare' || tab === 'options' || tab === 'routing') setDashboardSidebarOpen(prev => ({ ...prev, profiles: true }));
+    if (tab === 'performance' || tab === 'notifications') setDashboardSidebarOpen(prev => ({ ...prev, analysis: true }));
+  };
   return <section className="auto-trade-page dashboard-execution-page">
     <div className="premium-workspace-grid">
-      <aside className="execution-sidebar" aria-label="Demo trading navigation">
+      <aside className="execution-sidebar" aria-label="Dashboard workspace navigation">
         <div className="execution-sidebar-brand">
           <div>
             <strong>Demo Trading</strong>
-            <span>Spot · virtual capital</span>
+            <span>Paper trading console</span>
           </div>
         </div>
         <div className="execution-sidebar-section">
@@ -7885,12 +7807,44 @@ function DashboardPage({
           <span>Workspace</span>
           <button type="button" className="execution-sidebar-main" onClick={onExecution}>
             <span className="execution-sidebar-icon" aria-hidden="true"><Gauge size={16} /></span>
-            <span className="execution-sidebar-copy"><strong>Spot Trading</strong></span>
+            <span className="execution-sidebar-copy"><strong>Spot &amp; Futures</strong></span>
           </button>
           <button type="button" className="execution-sidebar-main active">
-            <span className="execution-sidebar-icon" aria-hidden="true"><FlaskConical size={16} /></span>
+            <span className="execution-sidebar-icon" aria-hidden="true"><BarChart3 size={16} /></span>
             <span className="execution-sidebar-copy"><strong>Demo Trading</strong></span>
           </button>
+        </div>
+        <div className="execution-sidebar-section management-section">
+          <span>Demo Trading</span>
+        </div>
+        <div className={['ledger', 'compare', 'options', 'routing'].includes(dashboardWorkspaceTab) ? 'execution-sidebar-group active' : 'execution-sidebar-group'}>
+          <button
+            type="button"
+            className="execution-sidebar-main"
+            onClick={() => setDashboardSidebarOpen(prev => ({ ...prev, profiles: !prev.profiles }))}
+            aria-expanded={dashboardSidebarOpen.profiles}
+          >
+            <span className="execution-sidebar-icon" aria-hidden="true"><FlaskConical size={16} /></span>
+            <span className="execution-sidebar-copy"><strong>Demo Trading</strong></span>
+            <span className="execution-sidebar-chevron" aria-hidden="true">{dashboardSidebarOpen.profiles ? <ChevronUp size={14} /> : <ChevronDown size={14} />}</span>
+          </button>
+          {dashboardSidebarOpen.profiles && <div className="execution-sidebar-subnav">
+            {simulationNavItems.map(item => <button
+              key={item.id}
+              type="button"
+              className={(item.id === 'compare' ? dashboardWorkspaceTab === 'compare' : dashboardWorkspaceTab === 'ledger' && activeSimulationLedgerId === item.id) ? 'active' : ''}
+              onClick={() => {
+                if (item.id === 'compare') {
+                  selectDashboardTab('compare');
+                  return;
+                }
+                setActiveSimulationLedgerId(item.id);
+                selectDashboardTab('ledger');
+              }}
+            >
+              {item.name}
+            </button>)}
+          </div>}
         </div>
         <div className="execution-sidebar-footer">
           <button type="button" className="execution-profile-button" onClick={() => avatarEditor.avatarInputRef.current?.click()}>
@@ -7918,8 +7872,155 @@ function DashboardPage({
             <h1>{`Ready for today, ${activeName}`}</h1>
           </div>
         </div>
-        <BacktestPanel mode="demo" />
+        <ScanProgressCard dashboard={dashboard} />
+        {dashboardWorkspaceTab === 'options' && <SimulationProfiles stats={stats} signals={signals} dashboard={dashboard} selected={selected} />}
+        {dashboardWorkspaceTab === 'routing' && <SignalRoutingPreview signals={signals} stats={stats} />}
+        {dashboardWorkspaceTab === 'compare' && <SimulationCompare signals={signals} stats={stats} tickers={tickers} futuresTickers={futuresTickers} demoSettings={demoSettings} />}
+        {(['ledger', 'performance', 'notifications'].includes(dashboardWorkspaceTab)) && <PerformanceChart
+          stats={stats}
+          signals={signals}
+          tickers={tickers}
+          futuresTickers={futuresTickers}
+          notifications={notifications}
+          commandRange={commandRange}
+          onCommandRangeChange={setCommandRange}
+          commandCustomFrom={commandCustomFrom}
+          commandCustomTo={commandCustomTo}
+          onCommandCustomFromChange={setCommandCustomFrom}
+          onCommandCustomToChange={setCommandCustomTo}
+          selected={selected}
+          dashboardView={dashboardWorkspaceTab as 'ledger' | 'performance' | 'notifications'}
+          simulationLedgerId={activeSimulationLedgerId}
+          demoSettings={demoSettings}
+          onDemoSettingsChange={updateDemoProfile}
+        />}
       </main>
+    </div>
+  </section>;
+}
+
+function ScanProgressCard({ dashboard }: { dashboard: DashboardPayload }) {
+  const scanProgress = dashboard.scanProgress ?? defaultScanProgress;
+  const scanPercent = Math.max(0, Math.min(100, scanProgress.percent ?? 0));
+  const scanStatusLabel = scanProgress.running
+    ? `${scanProgress.currentMarket ? scanProgress.currentMarket.toUpperCase() : 'SCAN'} ${scanProgress.currentTimeframe ?? ''}`.trim()
+    : scanProgress.completedAt ? 'Cycle Complete' : 'Waiting';
+  const scanDetail = scanProgress.running
+    ? `${scanProgress.completed.toLocaleString('en-US')} / ${scanProgress.total.toLocaleString('en-US')} checks`
+    : `${scanProgress.generated.toLocaleString('en-US')} generated last cycle`;
+  return <section className="dashboard-scan-top">
+    <article className="scan-progress-card">
+      <div className="scan-progress-head">
+        <Activity size={18} />
+        <span>Scanner</span>
+      </div>
+      <strong>{`${scanPercent}%`}</strong>
+      <div className="scan-progress-track"><i style={{ width: `${scanPercent}%` }} /></div>
+      <small>{`${scanStatusLabel} | ${scanDetail}`}</small>
+    </article>
+  </section>;
+}
+
+function SimulationProfiles({
+  stats,
+  signals,
+  dashboard,
+  selected
+}: {
+  stats: Stat[];
+  signals: Signal[];
+  dashboard: DashboardPayload;
+  selected: Set<string>;
+}) {
+  const activeStrategies = stats.filter(item => selected.has(item.strategyId)).length || dashboard.selectedStrategies || stats.length;
+  const closedSignals = signals.filter(signal => signal.status !== 'OPEN').length;
+  const profileCards = [
+    { name: 'Simple Rules', scope: 'All strategies', metric: signals.length, detail: `${activeStrategies} active feeds` },
+    { name: 'Strict Rules', scope: 'Filtered simulation', metric: closedSignals, detail: 'Risk review lane' },
+    { name: 'BTC / ETH Only', scope: 'Major pairs', metric: signals.filter(signal => ['BTCUSDT', 'ETHUSDT'].includes(signal.symbol)).length, detail: 'Liquidity lane' },
+    { name: 'Direction Bias', scope: 'Long / short option', metric: signals.filter(signal => signal.side === 'LONG').length, detail: `${signals.filter(signal => signal.side === 'SHORT').length} shorts tracked` }
+  ];
+  return <section id="simulation-profiles" className="dashboard-simulation-panel">
+    <div className="execution-workspace-title">
+      <div>
+        <span>Demo Trading</span>
+        <h2>Profile Options</h2>
+      </div>
+      <span className="nav-badge subtle">Demo gates</span>
+    </div>
+    <div className="dashboard-profile-grid">
+      {profileCards.map(profile => <article key={profile.name} className="dashboard-profile-card">
+        <div>
+          <span>{profile.scope}</span>
+          <strong>{profile.name}</strong>
+          <small>{profile.detail}</small>
+        </div>
+        <b>{profile.metric.toLocaleString('en-US')}</b>
+      </article>)}
+    </div>
+  </section>;
+}
+
+function SignalRoutingPreview({ signals, stats }: { signals: Signal[]; stats: Stat[] }) {
+  const recentSignals = signals.slice(0, 3);
+  return <section id="signal-routing" className="dashboard-simulation-panel">
+    <div className="execution-workspace-title">
+      <div>
+        <span>Routing</span>
+        <h2>Signal Flow</h2>
+      </div>
+      <span className="nav-badge subtle">{`${stats.length} strategies`}</span>
+    </div>
+    <div className="dashboard-routing-list">
+      {recentSignals.length ? recentSignals.map(signal => <article key={signal.id} className="dashboard-routing-row">
+        <div>
+          <strong>{signal.symbol}</strong>
+          <span>{`${signal.strategyName} | ${signal.side} | ${signal.timeframe}`}</span>
+        </div>
+        <div>
+          <span>Simple</span>
+          <span>Strict</span>
+          <span>BTC/ETH</span>
+          <span>Direction</span>
+        </div>
+      </article>) : <article className="dashboard-routing-empty">
+        <strong>No routed signals yet</strong>
+        <span>New signals will route through every simulation option here.</span>
+      </article>}
+    </div>
+  </section>;
+}
+
+function SimulationCompare({ signals, stats, tickers, futuresTickers, demoSettings }: { signals: Signal[]; stats: Stat[]; tickers: Map<string, Ticker>; futuresTickers: Map<string, Ticker>; demoSettings: DemoSettingsMap }) {
+  const strategyRiskMap = useMemo(() => new Map(stats.map(item => [item.strategyId, item.risk])), [stats]);
+  const experimentSummaries = useMemo(() => simulationExperiments.map(experiment => {
+    const rows = signals
+      .filter(signal => simulationExperimentSignalMatches(experiment.id, signal, strategyRiskMap, demoSettingsFor(demoSettings, experiment.id, stats[0]?.strategyId ?? '')))
+      .filter(signal => signal.ledgerSimulationStatus !== 'rejected' && signal.ledgerPnlEligible !== false)
+      .map(signal => {
+        const marketPrice = signal.status === 'OPEN'
+          ? (signal.market === 'futures' ? futuresTickers.get(signal.symbol)?.price : tickers.get(signal.symbol)?.price)
+          : signal.closePrice ?? (signal.status === 'WIN' ? signal.takeProfit : signal.status === 'LOSS' ? signal.stopLoss : undefined);
+        const grossPnl = getSignalPnl(signal, marketPrice);
+        const row = { ...signal, marketPrice, liveMarketPrice: marketPrice, exitPrice: marketPrice, label: formatTradeLabel(signal.id), pnl: grossPnl, grossPnl, pnlLabel: formatSignedPct(grossPnl) };
+        const pnl = getTradeRowNetPnlPct(row);
+        return { ...row, pnl, pnlLabel: formatSignedPct(pnl) };
+      });
+    return { experiment, rows, pnl: summarizeTradeRowPnl(rows) };
+  }), [demoSettings, futuresTickers, signals, stats, strategyRiskMap, tickers]);
+  return <section className="simulation-compare-panel">
+    <div className="section-title compact dashboard-section-title"><h2>Performance</h2></div>
+    <div className="simulation-compare-grid">
+      {experimentSummaries.map(({ experiment, rows, pnl }) => <article key={experiment.id} className="trade-extreme-card simulation-compare-card">
+        <span>{experiment.name}</span>
+        <small>Net PnL</small>
+        <strong className={`simulation-net-pnl ${pnl.netPnl >= 0 ? 'good' : 'bad'}`}>{formatSignedPct(pnl.netPnl)}</strong>
+        <div>
+          <b>Open PnL</b><span className={pnl.openPnl >= 0 ? 'good' : 'bad'}>{formatSignedPct(pnl.openPnl)}</span>
+          <b>Closed PnL</b><span className={pnl.closedPnl >= 0 ? 'good' : 'bad'}>{formatSignedPct(pnl.closedPnl)}</span>
+          <b>Wins / Losses</b><span><i className="good">{rows.filter(row => row.status === 'WIN').length}</i> / <i className="bad">{rows.filter(row => row.status === 'LOSS').length}</i></span>
+        </div>
+      </article>)}
     </div>
   </section>;
 }
@@ -8558,7 +8659,9 @@ function PerformanceChart({
   onCommandCustomToChange,
   selected,
   dashboardView,
-  simulationLedgerId = 'all-strategies'
+  simulationLedgerId = 'all-strategies',
+  demoSettings,
+  onDemoSettingsChange
 }: {
   stats: Stat[];
   signals: Signal[];
@@ -8575,6 +8678,8 @@ function PerformanceChart({
   selected?: Set<string>;
   dashboardView?: 'ledger' | 'performance' | 'notifications';
   simulationLedgerId?: SimulationLedgerId;
+  demoSettings?: DemoSettingsMap;
+  onDemoSettingsChange?: (id: SimulationExperimentId, next: DemoProfileSettings) => void;
 }) {
   const performanceCommandRef = useRef<HTMLElement | null>(null);
   const tradeLedgerRef = useRef<HTMLDivElement | null>(null);
@@ -8689,7 +8794,13 @@ function PerformanceChart({
     const stamp = rangeSignalTimestamp(signal);
     return stamp >= ledgerRangeStart && stamp <= ledgerRangeEnd;
   }), [signals, ledgerRangeStart, ledgerRangeEnd]);
-  const experimentLedgerRangeSignals = useMemo(() => ledgerRangeSignals.filter(signal => simulationExperimentSignalMatches(simulationLedgerId, signal, strategyRiskMap)), [simulationLedgerId, ledgerRangeSignals, strategyRiskMap]);
+  const activeDemoSettings = useMemo(() => simulationLedgerId === 'all-strategies' ? null : demoSettingsFor(demoSettings, simulationLedgerId, stats[0]?.strategyId ?? ''), [demoSettings, simulationLedgerId, stats]);
+  const demoCoinOptions = useMemo(() => [...tickers.keys()].filter(symbol => symbol.endsWith('USDT')).sort().map(symbol => ({ value: symbol, label: symbol })), [tickers]);
+  const updateDemoSettings = (patch: Partial<DemoProfileSettings>) => {
+    if (!activeDemoSettings || simulationLedgerId === 'all-strategies') return;
+    onDemoSettingsChange?.(simulationLedgerId, { ...activeDemoSettings, ...patch });
+  };
+  const experimentLedgerRangeSignals = useMemo(() => ledgerRangeSignals.filter(signal => simulationExperimentSignalMatches(simulationLedgerId, signal, strategyRiskMap, activeDemoSettings ?? undefined)), [simulationLedgerId, ledgerRangeSignals, strategyRiskMap, activeDemoSettings]);
   const filterScopeSignals = useMemo(() => experimentLedgerRangeSignals.filter(signal => signal.ledgerSimulationStatus !== 'rejected' && signal.ledgerPnlEligible !== false), [experimentLedgerRangeSignals]);
   const filterCounts = useMemo(() => getSignalFilterCounts(filterScopeSignals, ledgerStatusFilter, ledgerSideFilter), [filterScopeSignals, ledgerStatusFilter, ledgerSideFilter]);
   const ledgerSignals = useMemo(() => experimentLedgerRangeSignals.filter(signal => {
@@ -8740,9 +8851,7 @@ function PerformanceChart({
   const activeSimulationExperiment = simulationNavItems.find(item => item.id === simulationLedgerId) ?? simulationNavItems[0];
   const activeExperimentDetails = simulationExperiments.find(experiment => experiment.id === simulationLedgerId);
   const hasExperimentSimulationControls = simulationLedgerId !== 'all-strategies';
-  const experimentSpotCapital = (ledgerSimulationDraft?.spotCapitalUsdt ?? 0) + acceptedLedgerPnlCards.spotUsdt;
-  const experimentFuturesCapital = (ledgerSimulationDraft?.futuresCapitalUsdt ?? 0) + acceptedLedgerPnlCards.futuresUsdt;
-  const experimentCurrentCapital = experimentSpotCapital + experimentFuturesCapital;
+  const demoCapitalValue = useMemo(() => DEMO_CAPITAL_USDT * [...acceptedTradeRows].filter(row => row.status !== 'OPEN').sort((a, b) => signalTimestamp(a) - signalTimestamp(b)).reduce((factor, row) => factor * (1 + row.pnl / 100), 1), [acceptedTradeRows]);
   const performanceRows = useMemo(() => performanceSignals.map(signal => {
     const marketPrice = tickers.get(signal.symbol)?.price;
     return { pnl: getSignalPnl(signal, marketPrice) };
@@ -8991,39 +9100,21 @@ function PerformanceChart({
           </div>
           <p>{activeExperimentDetails.methodology}</p>
         </section>}
-      {hasExperimentSimulationControls && ledgerSimulationDraft && <div className="ledger-simulation-panel">
-        <div className="ledger-simulation-head">
+      {activeDemoSettings && <section className="demo-settings-panel">
+        <div className="demo-settings-head">
           <div>
-            <span>Virtual Wallet</span>
-            <strong>{`${experimentCurrentCapital.toFixed(2)} USDT`}</strong>
-            <small>{`Spot ${experimentSpotCapital.toFixed(2)} | Futures ${experimentFuturesCapital.toFixed(2)}`}</small>
+            <span>Total Demo Capital</span>
+            <strong>{`${demoCapitalValue.toFixed(2)} USDT`}</strong>
+            <small className={demoCapitalValue >= DEMO_CAPITAL_USDT ? 'good' : 'bad'}>{`${demoCapitalValue >= DEMO_CAPITAL_USDT ? '+' : ''}${(demoCapitalValue - DEMO_CAPITAL_USDT).toFixed(2)} USDT since start`}</small>
           </div>
-          <small className={ledgerSimulationSaving ? 'ledger-save-state saving' : 'ledger-save-state'}>{ledgerSimulationSaving ? 'Saving...' : 'Auto saved'}</small>
+          <small className="demo-settings-note">{`Starts at ${DEMO_CAPITAL_USDT.toLocaleString('en-US')} USDT · moves with every closed trade`}</small>
         </div>
-        <div className="ledger-wallet-panels">
-          <section className="ledger-wallet-panel ledger-wallet-spot">
-            <div className="ledger-wallet-head"><span>Spot Wallet</span><strong>{`${experimentSpotCapital.toFixed(2)} USDT`}</strong><small>{`${formatSignedUsdtValue(acceptedLedgerPnlCards.spotUsdt)} experiment PnL`}</small></div>
-            <div className="ledger-simulation-grid wallet-grid">
-              <label><span>Capital</span><input type="number" min={0} step={5} value={getLedgerNumberInputValue('spotCapitalUsdt')} onBlur={() => clearLedgerNumberInput('spotCapitalUsdt')} onChange={event => updateLedgerNumberInput('spotCapitalUsdt', event.target.value)} /></label>
-              <label><span>Max Open</span><input type="number" min={1} max={200} step={1} value={getLedgerNumberInputValue('spotMaxOpenTrades')} onBlur={() => clearLedgerNumberInput('spotMaxOpenTrades')} onChange={event => updateLedgerNumberInput('spotMaxOpenTrades', event.target.value)} /></label>
-              <label><span>Min Order</span><input type="number" min={1} step={1} value={getLedgerNumberInputValue('spotMinNotionalUsdt')} onBlur={() => clearLedgerNumberInput('spotMinNotionalUsdt')} onChange={event => updateLedgerNumberInput('spotMinNotionalUsdt', event.target.value)} /></label>
-            </div>
-          </section>
-          <section className="ledger-wallet-panel ledger-wallet-futures">
-            <div className="ledger-wallet-head"><span>Futures Wallet</span><strong>{`${experimentFuturesCapital.toFixed(2)} USDT`}</strong><small>{`${formatSignedUsdtValue(acceptedLedgerPnlCards.futuresUsdt)} experiment PnL`}</small></div>
-            <div className="ledger-simulation-grid wallet-grid">
-              <label><span>Capital</span><input type="number" min={0} step={5} value={getLedgerNumberInputValue('futuresCapitalUsdt')} onBlur={() => clearLedgerNumberInput('futuresCapitalUsdt')} onChange={event => updateLedgerNumberInput('futuresCapitalUsdt', event.target.value)} /></label>
-              <label><span>Max Open</span><input type="number" min={1} max={200} step={1} value={getLedgerNumberInputValue('futuresMaxOpenTrades')} onBlur={() => clearLedgerNumberInput('futuresMaxOpenTrades')} onChange={event => updateLedgerNumberInput('futuresMaxOpenTrades', event.target.value)} /></label>
-              <label><span>Min Order</span><input type="number" min={1} step={1} value={getLedgerNumberInputValue('futuresMinNotionalUsdt')} onBlur={() => clearLedgerNumberInput('futuresMinNotionalUsdt')} onChange={event => updateLedgerNumberInput('futuresMinNotionalUsdt', event.target.value)} /></label>
-              <label><span>Leverage</span><input type="number" min={1} max={20} step={1} value={getLedgerNumberInputValue('futuresLeverage')} onBlur={() => clearLedgerNumberInput('futuresLeverage')} onChange={event => updateLedgerNumberInput('futuresLeverage', event.target.value)} /></label>
-              <LedgerOptionDropdown label="Direction" value={ledgerSimulationDraft.allowedDirection} options={ledgerDirectionOptions} onChange={allowedDirection => setLedgerSimulationDraft({ ...ledgerSimulationDraft, allowedDirection })} />
-            </div>
-          </section>
+        <div className="demo-settings-grid">
+          <BacktestMultiSelect<string> label="Coins" options={demoCoinOptions} selected={activeDemoSettings.coins} onChange={coins => updateDemoSettings({ coins })} allLabel="All coins" />
+          <LedgerOptionDropdown<string> label="Timeframe" value={activeDemoSettings.timeframe} options={DEMO_TIMEFRAMES.map(item => ({ value: item, label: item }))} onChange={value => updateDemoSettings({ timeframe: value as Timeframe })} />
+          <LedgerOptionDropdown<string> label="Strategy" value={activeDemoSettings.strategyId} options={stats.map(item => ({ value: item.strategyId, label: item.name }))} onChange={strategyId => updateDemoSettings({ strategyId })} />
         </div>
-        <div className="ledger-simulation-grid ledger-shared-grid">
-          <LedgerOptionDropdown label="Market Scope" value={ledgerSimulationDraft.marketScope} options={ledgerMarketScopeOptions} onChange={marketScope => setLedgerSimulationDraft({ ...ledgerSimulationDraft, marketScope })} />
-        </div>
-      </div>}
+      </section>}
       <div className="section-title compact dashboard-section-title">
         <h2>{`${activeSimulationExperiment.name} Trade Ledger`}</h2>
       </div>
@@ -9062,11 +9153,6 @@ function PerformanceChart({
             <strong><b className="good">{ledgerStats.longCount}</b> / <b className="bad">{ledgerStats.shortCount}</b></strong>
             <small>{ledgerSideFilter === 'all' ? 'Showing both sides' : ledgerSideFilter === 'long' ? 'LONG filter active' : 'SHORT filter active'}</small>
           </button>
-          <button type="button" className="trade-extreme-card" onClick={cycleLedgerMarketFilter}>
-            <span>Spot / Futures</span>
-            <strong><b>{ledgerStats.spotCount}</b> / <b>{ledgerStats.futuresCount}</b></strong>
-            <small>{ledgerMarketFilter === 'all' ? 'Showing both venues' : ledgerMarketFilter === 'spot' ? 'Spot filter active' : 'Futures filter active'}</small>
-          </button>
         </div>
         <div className="trade-extremes-row trade-extremes-row-bottom">
           <button type="button" className="trade-extreme-card" onClick={toggleOpenPnlFocus}>
@@ -9082,7 +9168,7 @@ function PerformanceChart({
           <button type="button" className="trade-extreme-card" onClick={() => { setFocusedTradeId(null); setLedgerStatusFilter('all'); resetLedgerScroll(); }}>
             <span>Net PnL</span>
             <strong className={metricPnlCards.netPnl >= 0 ? 'good' : 'bad'}>{formatSignedPct(metricPnlCards.netPnl)}</strong>
-            <small>{`Spot ${formatSignedPct(metricPnlCards.spotPnl)} | Futures ${formatSignedPct(metricPnlCards.futuresPnl)}`}</small>
+            <small>{`Spot ${formatSignedPct(metricPnlCards.spotPnl)}`}</small>
           </button>
           <button type="button" className="trade-extreme-card" onClick={cycleLedgerTimeframeFilter}>
             <span>Timeframe</span>
@@ -9178,7 +9264,6 @@ function PerformanceChart({
         <article><span>Accepted Closed PnL</span><strong className={acceptedLedgerPnlCards.closedPnl >= 0 ? 'good' : 'bad'}>{formatSignedPct(acceptedLedgerPnlCards.closedPnl)}</strong><small>{formatSignedUsdtValue(acceptedLedgerPnlCards.closedUsdt)}</small></article>
         <article><span>Accepted Net PnL</span><strong className={acceptedLedgerPnlCards.netPnl >= 0 ? 'good' : 'bad'}>{formatSignedPct(acceptedLedgerPnlCards.netPnl)}</strong><small>{formatSignedUsdtValue(acceptedLedgerPnlCards.netUsdt)}</small></article>
         <article><span>Accepted Spot PnL</span><strong className={acceptedLedgerPnlCards.spotPnl >= 0 ? 'good' : 'bad'}>{formatSignedPct(acceptedLedgerPnlCards.spotPnl)}</strong><small>{formatSignedUsdtValue(acceptedLedgerPnlCards.spotUsdt)}</small></article>
-        <article><span>Accepted Futures PnL</span><strong className={acceptedLedgerPnlCards.futuresPnl >= 0 ? 'good' : 'bad'}>{formatSignedPct(acceptedLedgerPnlCards.futuresPnl)}</strong><small>{formatSignedUsdtValue(acceptedLedgerPnlCards.futuresUsdt)}</small></article>
       </div>}
     </div>}
 

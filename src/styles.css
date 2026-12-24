@@ -24409,3 +24409,15 @@ body,
 .backtest-equity-head span.good { color: var(--success); }
 .backtest-equity-head span.bad { color: var(--danger); }
 .backtest-equity-body { width: 100%; height: 260px; }
+
+/* Demo Trading: profile settings and total demo capital */
+.demo-settings-panel { display: grid; gap: 14px; padding: 16px; margin-bottom: 14px; border: 1px solid var(--border); border-radius: 16px; background: var(--panel-strong); }
+.demo-settings-head { display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 10px; }
+.demo-settings-head > div { display: grid; gap: 4px; }
+.demo-settings-head span { font-size: 12px; color: var(--soft-text); }
+.demo-settings-head strong { font-size: 26px; font-variant-numeric: tabular-nums; color: var(--text); }
+.demo-settings-head small { font-size: 13px; font-weight: 700; }
+.demo-settings-head small.good { color: var(--success); }
+.demo-settings-head small.bad { color: var(--danger); }
+.demo-settings-note { font-weight: 500 !important; color: var(--soft-text) !important; }
+.demo-settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; align-items: end; }
