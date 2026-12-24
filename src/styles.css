@@ -24777,3 +24777,22 @@ body,
 .backtest-panel { background: transparent !important; border-color: rgba(169, 187, 207, 0.16) !important; }
 .public-strategies-card .public-strategy-grid.strategy-catalog-grid { display: grid !important; grid-template-columns: repeat(4, minmax(0, 1fr)) !important; }
 .dashboard-notifications-panel, .performance-command { background: transparent !important; border-color: rgba(169, 187, 207, 0.16) !important; }
+
+/* ---- Access page: design only (same content and controls) ---- */
+.admin-personal-panel .admin-personal-toggle { background: transparent !important; border-color: rgba(169, 187, 207, 0.16) !important; }
+.admin-personal-body { display: grid !important; grid-template-columns: 1fr 1fr !important; gap: 14px !important; align-items: stretch; }
+.admin-personal-card { background: #02060b !important; border: 1px solid rgba(169, 187, 207, 0.16) !important; border-radius: 12px !important; padding: 18px !important; display: flex; flex-direction: column; gap: 12px; }
+.admin-personal-card-head { display: flex; justify-content: space-between; align-items: center; }
+.admin-personal-summary { display: grid !important; grid-template-columns: repeat(3, minmax(0, 1fr)) !important; gap: 10px !important; }
+.admin-personal-summary article { background: #02060b; border: 1px solid rgba(169, 187, 207, 0.16); border-radius: 10px; padding: 12px 14px; }
+.admin-personal-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.admin-personal-actions button { height: 38px; }
+.admin-personal-card input, .admin-personal-card .password-field, .admin-credentials-editor input, .admin-credentials-editor .password-field input { height: 40px; background: #0d1622 !important; border: 1px solid rgba(169, 187, 207, 0.16) !important; border-radius: 8px !important; }
+.admin-password-editor { display: grid !important; grid-template-columns: 1fr 1fr; gap: 12px; }
+.admin-password-editor > span, .admin-password-editor > small { grid-column: 1 / -1; }
+.admin-editor-actions { display: flex; justify-content: flex-end; gap: 8px; }
+@media (max-width: 900px) { .admin-personal-body { grid-template-columns: 1fr !important; } .admin-personal-summary, .admin-password-editor { grid-template-columns: 1fr !important; } }
+.strategy-catalog-grid > .public-strategy-card { display: flex !important; flex-direction: column !important; align-items: flex-start !important; justify-content: flex-start !important; gap: 10px !important; grid-template-columns: none !important; grid-template-areas: none !important; text-align: left !important; }
+.strategy-catalog-grid > .public-strategy-card > * { grid-area: auto !important; position: static !important; }
+.strategy-catalog-grid > .public-strategy-card > b { align-self: flex-end !important; margin-top: auto !important; }
+.strategy-catalog-grid > .public-strategy-card > small { align-self: flex-start !important; }

@@ -7201,7 +7201,6 @@ function AutoTradePage({
                 return <button key={item.id} type="button" disabled={!item.enabled} className={isActive ? 'public-strategy-card active' : item.enabled ? 'public-strategy-card' : 'public-strategy-card locked'} onClick={() => toggleAdminStrategy(item.id)}>
                   <strong>{item.name}</strong>
                   <small>Spot</small>
-                  <small className={item.enabled ? ((metrics?.netPct ?? 0) >= 0 ? 'good' : 'bad') : 'muted'}>{item.enabled ? `Net from 100 USDT: ${(metrics?.netPct ?? 0) >= 0 ? '+' : ''}${(metrics?.netPct ?? 0).toFixed(2)}%` : 'Backtest only'}</small>
                   <b>{item.enabled ? (isActive ? 'ON' : 'OFF') : 'LOCKED'}</b>
                 </button>;
               })}
