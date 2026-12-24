@@ -3834,7 +3834,7 @@ function BacktestTopCards({ row }: { row: BacktestRow }) {
       <article><span>Avg duration</span><strong>{row.trades ? backtestDuration(row.avgBars * BACKTEST_STEP_MS[row.timeframe]) : '-'}</strong></article>
       <article><span>Net result (from 100 USDT)</span><strong className={row.returnPct >= 0 ? 'good' : 'bad'}>{`${backtestUsd(row.returnPct)} · ${backtestPct(row.returnPct)}`}</strong></article>
     </div>
-    <p className="backtest-note">{`Top result: ${row.strategyName} · ${row.timeframe} · ${periodText}`}</p>
+    <p className="backtest-note">{`Selected result: ${row.strategyName} · ${row.timeframe} · ${periodText}`}</p>
   </div>;
 }
 function BacktestTradesDetail({ selector, trades, total, loading, error, stepMs, onChart, onExport }: { selector: React.ReactNode; trades: BacktestTradeView[]; total: number; loading: boolean; error: string; stepMs: number; onChart: (trade: BacktestTradeView) => void; onExport: (trades: BacktestTradeView[]) => void }) {
@@ -4103,7 +4103,7 @@ function BacktestPanel() {
     {isRunning && job && <div className="backtest-progress"><div style={{ width: `${job.progress}%` }} /><span>{`${job.message} · ${job.progress}%`}</span></div>}
     {job?.status === 'error' && <p className="notifications-clear-error" role="alert">{job.error}</p>}
     {job?.result && <p className="backtest-note">{job.status === 'done' ? 'Final results' : 'Partial results, still running'} · Coins used: {job.result.coins.length}{job.result.failedCoins ? ` · skipped (no data): ${job.result.failedCoins}` : ''}</p>}
-    {rows && rows.length > 0 && <BacktestTopCards row={rows[0]} />}
+    {selectedRow && <BacktestTopCards row={selectedRow} />}
     {job?.status === 'done' && selectedRow && <BacktestTradesDetail
       selector={<LedgerOptionDropdown<string>
         label="Showing trades for"
