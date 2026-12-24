@@ -540,6 +540,10 @@ type LiveRulesPayload = {
   venueMode: ExecutionVenueMode;
   executionMode: 'test' | 'live';
   killSwitch: boolean;
+  strategyScope: 'all' | 'single';
+  strategyId: string;
+  coinScope: 'all' | 'single';
+  coin: string;
   ruleToggles: {
     tradingVenue: boolean;
     allowedDirection: boolean;
@@ -3639,7 +3643,7 @@ function SidebarAvatarCropper({ editor }: { editor: ReturnType<typeof useSidebar
 
 type BacktestTimeframe = '1m' | '5m' | '10m' | '15m' | '1h' | '2h' | '4h' | '1d';
 type BacktestRow = { strategyId: string; strategyName: string; timeframe: BacktestTimeframe; days: number; returnPct: number; trades: number; avgBars: number };
-type BacktestTradeView = { symbol: string; timeframe?: string; entryTime: number; exitTime: number; entry: number; exit: number; stop: number; target: number; exitReason: string; bars: number; netPct: number; capital: number };
+type BacktestTradeView = { key?: string; symbol: string; timeframe?: string; entryTime: number; exitTime: number; entry: number; exit: number; stop: number; target: number; exitReason: string; bars: number; netPct: number; capital: number };
 type BacktestJobResult ={ rows: BacktestRow[]; coins: string[]; failedCoins: number; stepMs: number };
 type BacktestJobView = { id: string; status: 'queued' | 'running' | 'done' | 'error'; progress: number; message: string; error?: string; result?: BacktestJobResult };
 
@@ -4301,6 +4305,12 @@ function AutoTradePage({
   });
   const [allocationMethod, setAllocationMethod] = useState<'equal' | 'risk'>('equal');
   const [maxStrategyExposure, setMaxStrategyExposure] = useState(() => readAutoTradeSetting('autoTrade.maxStrategyExposure', '40'));
+  const [liveStrategyScope, setLiveStrategyScope] = useState<'all' | 'single'>('all');
+  const [liveStrategyId, setLiveStrategyId] = useState('');
+  const [liveCoinScope, setLiveCoinScope] = useState<'all' | 'single'>('all');
+  const [liveCoin, setLiveCoin] = useState('BTCUSDT');
+  const liveStrategyOptions = useMemo(() => strategies.map(strategy => ({ value: strategy.id, label: strategy.name })), [strategies]);
+  const liveCoinOptions = useMemo(() => [...tickers.keys()].filter(symbol => symbol.endsWith('USDT')).sort(), [tickers]);
   const [allowedDirection, setAllowedDirection] = useState<'both' | 'long-only' | 'short-only'>(() => {
     const saved = readAutoTradeSetting('autoTrade.allowedDirection', 'both');
     return saved === 'long-only' || saved === 'short-only' ? saved : 'both';
@@ -4867,6 +4877,10 @@ function AutoTradePage({
           minRiskReward,
           customRiskReward,
           allowedDirection: venueMode === 'spot' ? 'long-only' : allowedDirection,
+          strategyScope: liveStrategyScope,
+          strategyId: liveStrategyId,
+          coinScope: liveCoinScope,
+          coin: liveCoin,
           futuresLeverage: Number(futuresLeverage),
           futuresMarginMode,
           breakEvenEnabled,
@@ -5566,6 +5580,7 @@ function AutoTradePage({
     ? livePortfolioSummary.filterCounts
     : portfolioLedgerFilterCounts;
   const effectivePortfolioLedgerRows = autoMode === 'live' && livePortfolioData ? livePortfolioRows : portfolioLedgerRows;
+  const portfolioTradeViews = useMemo(() => signalRowsToTradeViews(effectivePortfolioLedgerRows), [effectivePortfolioLedgerRows]);
   const effectivePrivateRejectedRows = autoMode === 'live' && livePortfolioData ? livePortfolioData.rejected.rows : privateRejectedRows;
   const effectiveStartingCapital = autoMode === 'live' && livePortfolioSummary ? livePortfolioSummary.summary.startingBalance : activeStartingCapital;
   const effectiveCurrentCapital = autoMode === 'live' && livePortfolioSummary ? livePortfolioSummary.summary.currentCapital : activePortfolioCurrentCapital;
@@ -5856,6 +5871,10 @@ function AutoTradePage({
         setMinRiskReward(rules.minRiskReward);
         setCustomRiskReward(rules.customRiskReward);
         setAllowedDirection(rules.allowedDirection);
+        setLiveStrategyScope(rules.strategyScope === 'single' ? 'single' : 'all');
+        setLiveStrategyId(rules.strategyId ?? '');
+        setLiveCoinScope(rules.coinScope === 'single' ? 'single' : 'all');
+        setLiveCoin(rules.coin || 'BTCUSDT');
         setFuturesLeverage(String(rules.futuresLeverage));
         setFuturesMarginMode(rules.futuresMarginMode);
         setBreakEvenEnabled(rules.breakEvenEnabled !== false);
@@ -6776,7 +6795,7 @@ function AutoTradePage({
                 </div>
               </label>
               <label>
-                <span className="field-label-inline"><FieldHint label="Open Trade Limit" hint="The maximum number of shadow trades open at one time." /><small className="field-priority">Core</small></span>
+                <span className="field-label-inline"><FieldHint label="Max Open Positions" hint="The maximum number of shadow trades open at one time." /><small className="field-priority">Core</small></span>
                 <div className="selection-pill-row">
                   {['2', '4', '6'].map(option => <button key={option} className={String(selectedShadowProfile?.rules.maxTrades ?? maxTrades) === option ? 'active' : ''} onClick={() => updateShadowRuleProfile(selectedShadowProfileId, { maxTrades: option })}>
                     {option === '4' ? <>{option} <em>Recommended</em></> : option}
@@ -6810,7 +6829,7 @@ function AutoTradePage({
                 </div>
               </div>
               <div className="selection-control-card">
-                <span className="field-label-inline"><FieldHint label="Allocation Method" hint="Choose how shadow capital is allocated across accepted trades." /><small className="field-priority">Core</small></span>
+                <span className="field-label-inline"><FieldHint label="Position Sizing" hint="Choose how shadow capital is allocated across accepted trades." /><small className="field-priority">Core</small></span>
                 <div className="selection-pill-row">
                   {(['equal', 'risk'] as const).map(option => <button key={option} className={String(selectedShadowProfile?.rules.allocationMethod ?? allocationMethod) === option ? 'active' : ''} onClick={() => updateShadowRuleProfile(selectedShadowProfileId, { allocationMethod: option })}>
                     {option === 'equal' ? 'Equal Split' : <>Risk-Based <em>Recommended</em></>}
@@ -6867,7 +6886,7 @@ function AutoTradePage({
             <div className="live-rules-panel-grid">
               <div className="venue-switch-panel live-rules-panel-card live-venue-direction-card">
                 <div className="venue-switch-head">
-                  <strong>Trading Venue</strong>
+                  <strong>Market</strong>
                 </div>
                 <div className="live-venue-direction-controls">
                   <div className="venue-switch">
@@ -6898,7 +6917,7 @@ function AutoTradePage({
                 </div>
               </div>
               {venueMode !== 'spot' && <div className="selection-control-card live-rules-panel-card live-futures-direction-card">
-                <span className="field-label-inline"><FieldHint label="Futures Direction" hint="Choose which futures signals are allowed to become real Binance orders." /><small className="field-priority">Futures</small></span>
+                <span className="field-label-inline"><FieldHint label="Position Side" hint="Choose which futures signals are allowed to become real Binance orders." /><small className="field-priority">Futures</small></span>
                 <div className="selection-pill-row">
                   {([
                     ['both', 'Both'],
@@ -6947,14 +6966,35 @@ function AutoTradePage({
                   Close All Spot + Futures
                 </button>}
               </div>
+              <div className="selection-control-card live-rules-panel-card">
+                <LedgerOptionDropdown<string>
+                  label="Strategy"
+                  value={liveStrategyScope === 'single' ? liveStrategyId : 'all'}
+                  options={[{ value: 'all', label: 'All strategies' }, ...liveStrategyOptions]}
+                  onChange={value => {
+                    if (value === 'all') { setLiveStrategyScope('all'); return; }
+                    setLiveStrategyScope('single');
+                    setLiveStrategyId(value);
+                  }}
+                />
+              </div>
+              <div className="selection-control-card live-rules-panel-card">
+                <LedgerOptionDropdown<'single' | 'all'>
+                  label="Coins"
+                  value={liveCoinScope}
+                  options={[{ value: 'single', label: 'One coin' }, { value: 'all', label: 'All coins' }]}
+                  onChange={setLiveCoinScope}
+                />
+                {liveCoinScope === 'single' && <BacktestSymbolPicker value={liveCoin} options={liveCoinOptions} onChange={setLiveCoin} />}
+              </div>
               <div className="selection-control-card live-rules-panel-card live-rule-wide">
-                <span className="field-label-inline"><FieldHint label="Open Trade Limit" hint="Unlimited bypasses the limit. Custom keeps a fixed maximum number of concurrent accepted trades." /><small className="field-priority">Core</small></span>
+                <span className="field-label-inline"><FieldHint label="Max Open Positions" hint="Unlimited bypasses the limit. Custom keeps a fixed maximum number of concurrent accepted trades." /><small className="field-priority">Core</small></span>
                 <div className="selection-pill-row">
                   <button type="button" className={openTradeLimitUnlimited ? 'active' : ''} onClick={() => setMaxTrades('999')}>Unlimited</button>
                   <button type="button" className={!openTradeLimitUnlimited ? 'active' : ''} onClick={() => setMaxTrades(customOpenTradeLimit || '6')}>Custom</button>
                 </div>
                 {!openTradeLimitUnlimited && <label className="selection-inline-input live-rule-input">
-                  <span>Custom open trades</span>
+                  <span>Max positions</span>
                   <input
                     type="number"
                     min="1"
@@ -6990,13 +7030,13 @@ function AutoTradePage({
                 </label>}
               </div>
               <div className="selection-control-card live-rules-panel-card live-rule-locked">
-                <span className="field-label-inline"><FieldHint label="Allocation Method" hint="Live allocation is locked to equal split so accepted trades are sized consistently." /><small className="field-priority">Core</small></span>
+                <span className="field-label-inline"><FieldHint label="Position Sizing" hint="Live allocation is locked to equal split so accepted trades are sized consistently." /><small className="field-priority">Core</small></span>
                 <div className="selection-pill-row">
                   <button type="button" className="active" disabled>Equal Split</button>
                 </div>
               </div>
               {venueMode !== 'spot' && <div className="selection-control-card live-rules-panel-card live-rule-wide live-futures-rule-card">
-                <span className="field-label-inline"><FieldHint label="Futures Handling" hint="Set leverage and margin behavior for futures execution." /><small className="field-priority">Futures</small></span>
+                <span className="field-label-inline"><FieldHint label="Leverage & Margin" hint="Set leverage and margin behavior for futures execution." /><small className="field-priority">Futures</small></span>
                 <div className="live-futures-settings live-futures-settings-advanced">
                   <LeverageSlider value={leverageValue} tone={leverageTone} onChange={setFuturesLeverage} />
                   <div className="selection-pill-row live-margin-mode-row">
@@ -7116,22 +7156,8 @@ function AutoTradePage({
           </section>}
           {portfolioWorkspaceTab === 'ledger' && <section className="portfolio-card portfolio-ledger-section">
             <div className="portfolio-card-head">
-              <strong>{autoMode === 'shadow' ? 'Shadow Portfolio Ledger' : 'Live Portfolio Ledger'}</strong>
-              <span>{autoMode === 'shadow' ? selectedShadowProfile?.name ?? 'Shadow profile' : portalView === 'admin' ? 'Admin live workspace' : 'User live workspace'}</span>
+              <strong>Trade History</strong>
             </div>
-            <div className="ledger-range-filter portfolio-ledger-range-filter">
-              <span className="dashboard-range-label">{getRangeLabel(portfolioTradesRange)}</span>
-              <div className="range-pills">
-                {(['24h', '7d', '30d', '90d', 'all', 'custom'] as PerformanceRange[]).map(option => <button key={option} className={portfolioTradesRange === option ? 'active' : ''} onClick={() => setPortfolioTradesRange(option)}>
-                  {getRangeLabel(option)}
-                </button>)}
-              </div>
-              <small className="range-retention-note">Portfolio ledger follows the active profile and selected range.</small>
-            </div>
-            {portfolioTradesRange === 'custom' && <div className="custom-range-panel ledger-custom-range">
-              <CustomDateField label="From" value={portfolioTradesCustomFrom} max={portfolioTradesCustomTo} onChange={setPortfolioTradesCustomFrom} />
-              <CustomDateField label="To" value={portfolioTradesCustomTo} min={portfolioTradesCustomFrom} onChange={setPortfolioTradesCustomTo} />
-            </div>}
             <div className="trade-extremes">
               <div className="trade-extremes-row trade-extremes-row-top">
                 <button type="button" className="trade-extreme-card">
@@ -7144,175 +7170,52 @@ function AutoTradePage({
                   <strong className={effectiveCurrentCapital >= effectiveStartingCapital ? 'good' : 'bad'}>{`$${fmt(effectiveCurrentCapital || 0)}`}</strong>
                   <small>{`${activePortfolioChangePct >= 0 ? '+' : ''}${activePortfolioChangePct.toFixed(2)}% total`}</small>
                 </button>
-                <button type="button" className={`trade-extreme-card ${effectivePortfolioBestTrade ? 'interactive' : ''}`} onClick={() => jumpToAcceptedTrade(effectivePortfolioBestTrade?.id ?? null)}>
+                <button type="button" className="trade-extreme-card">
                   <span>Best Trade</span>
                   <strong className="good">{effectivePortfolioBestTrade ? effectivePortfolioBestTrade.pnlLabel : 'N/A'}</strong>
                   <small>{effectivePortfolioBestTrade ? `${effectivePortfolioBestTrade.symbol} | ${effectivePortfolioBestTrade.strategyName}` : 'No portfolio trades yet'}</small>
                 </button>
-                <button type="button" className={`trade-extreme-card ${effectivePortfolioWorstTrade ? 'interactive' : ''}`} onClick={() => jumpToAcceptedTrade(effectivePortfolioWorstTrade?.id ?? null)}>
+                <button type="button" className="trade-extreme-card">
                   <span>Worst Trade</span>
                   <strong className="bad">{effectivePortfolioWorstTrade ? effectivePortfolioWorstTrade.pnlLabel : 'N/A'}</strong>
                   <small>{effectivePortfolioWorstTrade ? `${effectivePortfolioWorstTrade.symbol} | ${effectivePortfolioWorstTrade.strategyName}` : 'No portfolio trades yet'}</small>
                 </button>
-                <button type="button" className="trade-extreme-card" onClick={cyclePortfolioStatusFilter}>
+                <button type="button" className="trade-extreme-card">
                   <span>Wins / Losses</span>
                   <strong><b className="good">{effectivePortfolioStats.winCount}</b> / <b className="bad">{effectivePortfolioStats.lossCount}</b></strong>
                   <small>{effectivePortfolioStats.openCount} portfolio trades still open</small>
                 </button>
               </div>
               <div className="trade-extremes-row trade-extremes-row-bottom">
-                <button type="button" className="trade-extreme-card" onClick={() => setPortfolioTradesStatusFilter(prev => prev === 'open' ? 'all' : 'open')}>
+                <button type="button" className="trade-extreme-card">
                   <span>Open PnL</span>
                   <strong className={effectivePortfolioPnlCards.openPnl >= 0 ? 'good' : 'bad'}>{`${effectivePortfolioPnlCards.openPnl >= 0 ? '+' : ''}${effectivePortfolioPnlCards.openPnl.toFixed(2)}%`}</strong>
-                  <small>{portfolioTradesStatusFilter === 'open' ? 'OPEN filter active' : 'Aggregate unrealized portfolio performance'}</small>
+                  <small>Aggregate unrealized portfolio performance</small>
                 </button>
-                <button type="button" className="trade-extreme-card" onClick={() => setPortfolioTradesStatusFilter(prev => prev === 'closed' ? 'all' : 'closed')}>
+                <button type="button" className="trade-extreme-card">
                   <span>Closed PnL</span>
                   <strong className={effectivePortfolioPnlCards.closedPnl >= 0 ? 'good' : 'bad'}>{`${effectivePortfolioPnlCards.closedPnl >= 0 ? '+' : ''}${effectivePortfolioPnlCards.closedPnl.toFixed(2)}%`}</strong>
-                  <small>{portfolioTradesStatusFilter === 'closed' ? 'CLOSED filter active' : `${activePortfolioClosedCount} closed trades inside this range`}</small>
+                  <small>{`${activePortfolioClosedCount} closed trades inside this range`}</small>
                 </button>
-                <button type="button" className="trade-extreme-card" onClick={() => { setPortfolioTradesStatusFilter('all'); setPortfolioTradesSideFilter('all'); }}>
+                <button type="button" className="trade-extreme-card">
                   <span>Net PnL</span>
                   <strong className={effectivePortfolioPnlCards.netPnl >= 0 ? 'good' : 'bad'}>{`${effectivePortfolioPnlCards.netPnl >= 0 ? '+' : ''}${effectivePortfolioPnlCards.netPnl.toFixed(2)}%`}</strong>
-                  <small>{effectivePortfolioPnlCards.netPnl >= 0 ? 'Net portfolio profit across open and closed trades' : 'Net portfolio loss across open and closed trades'}</small>
-                </button>
-                <button type="button" className="trade-extreme-card" onClick={cyclePortfolioSideFilter}>
-                  <span>Long / Short</span>
-                  <strong><b className="good">{effectivePortfolioStats.longCount}</b> / <b className="bad">{effectivePortfolioStats.shortCount}</b></strong>
-                  <small>{portfolioTradesSideFilter === 'all' ? 'Showing both sides' : portfolioTradesSideFilter === 'long' ? 'LONG filter active' : 'SHORT filter active'}</small>
-                </button>
-                <button type="button" className="trade-extreme-card locked" onClick={() => setPortfolioTradesMarketFilter(venueMode === 'both' ? 'all' : venueMode)}>
-                  <span>Spot / Futures</span>
-                  <strong><b>{effectivePortfolioStats.spotCount}</b> / <b>{effectivePortfolioStats.futuresCount}</b></strong>
-                  <small>{venueMode === 'both' ? 'Auto Trading accepts Spot and Futures together' : venueMode === 'spot' ? 'Auto Trading is locked to Spot execution' : `Auto Trading is locked to Futures ${allowedDirection === 'both' ? 'both sides' : allowedDirection === 'long-only' ? 'long only' : 'short only'}`}</small>
+                  <small>Net portfolio result across open and closed trades</small>
                 </button>
               </div>
-            </div>
-            <SignalFilterBar
-              statusFilter={portfolioTradesStatusFilter}
-              sideFilter={portfolioTradesSideFilter}
-              marketFilter={portfolioTradesMarketFilter}
-              timeframeFilter={portfolioTradesTimeframeFilter}
-              executionProfileFilter={portfolioTradesExecutionProfileFilter}
-              setStatusFilter={setPortfolioTradesStatusFilter}
-              setSideFilter={setPortfolioTradesSideFilter}
-              setMarketFilter={setPortfolioTradesMarketFilter}
-              setTimeframeFilter={setPortfolioTradesTimeframeFilter}
-              setExecutionProfileFilter={setPortfolioTradesExecutionProfileFilter}
-              counts={effectivePortfolioFilterCounts}
-            />
-            <div className="trade-extremes-row trade-extremes-row-bottom portfolio-ledger-meta-row">
-              <button type="button" className="trade-extreme-card" onClick={() => { setPortfolioTradesStatusFilter('all'); setPortfolioTradeQuery(''); }}>
-                <span>Generated</span>
-                <strong>{effectiveGeneratedTotal}</strong>
-              </button>
-              <button type="button" className="trade-extreme-card" onClick={() => setPortfolioTradesStatusFilter('all')}>
-                <span>Accepted</span>
-                <strong className="good">{effectiveAcceptedTotal}</strong>
-              </button>
-              <button type="button" className="trade-extreme-card" onClick={() => { setPortfolioTradesStatusFilter('all'); setPortfolioRejectedTradeQuery(''); }}>
-                <span>Rejected</span>
-                <strong className={effectiveRejectedTotal > 0 ? 'bad' : ''}>{effectiveRejectedTotal}</strong>
-              </button>
-              <button type="button" className="trade-extreme-card" onClick={cyclePortfolioModeFilter}>
-                <span>Mode</span>
-                <strong>{portfolioTradesExecutionProfileFilter === 'all' ? 'All' : formatExitModeLabel(portfolioTradesExecutionProfileFilter)}</strong>
-              </button>
-              <button type="button" className="trade-extreme-card" onClick={cyclePortfolioTimeframeFilter}>
-                <span>Timeframe</span>
-                <strong>{portfolioTradesTimeframeFilter === 'all' ? 'All' : portfolioTradesTimeframeFilter}</strong>
-              </button>
             </div>
             {livePortfolioLoading && autoMode === 'live' && <p className="empty">Loading live portfolio ledger...</p>}
-              {!livePortfolioLoading && <div className="trade-ledger-shell portfolio-ledger-shell" ref={acceptedPortfolioSectionRef}>
-                <div className="trade-ledger-toolbar portfolio-ledger-toolbar">
-                  <strong className="portfolio-ledger-title">{autoMode === 'shadow' ? 'Shadow Positions' : 'Positions'}</strong>
-                  <div className="portfolio-kind-menu">
-                    {([
-                      ['all', 'Both'],
-                      ['spot', 'Spot'],
-                      ['futures', 'Futures']
-                    ] as const).map(([market, label]) => <button
-                      key={market}
-                      type="button"
-                      className={portfolioTradesMarketFilter === market ? 'active' : ''}
-                      onClick={() => setPortfolioTradesMarketFilter(market)}
-                    >
-                      {label}
-                    </button>)}
-                  </div>
-                  <div className="ledger-search-input trade-ledger-search portfolio-ledger-search">
-                  <Search size={16} />
-                  <input
-                    type="search"
-                    value={portfolioTradeQuery}
-                    onChange={event => setPortfolioTradeQuery(event.target.value)}
-                    placeholder="Search accepted trade number: T-0002B"
-                    spellCheck={false}
-                    autoComplete="off"
-                  />
-                  {portfolioTradeQuery && <button
-                    type="button"
-                    className="ledger-search-clear"
-                    onClick={() => setPortfolioTradeQuery('')}
-                  >
-                    Clear
-                  </button>}
-                </div>
-              </div>
-              {effectivePortfolioLedgerRows.length === 0 ? <p className="empty portfolio-ledger-empty">No accepted portfolio trades matched this selection yet.</p> : <div className="trade-ledger-scroll portfolio-ledger-scroll">
-                <table className="trade-ledger trade-ledger-body portfolio-accepted-table">
-                  <thead>
-                    <tr>
-                      {portfolioLedgerColumns.map(column => <th key={column}><LedgerHeaderCell column={column} /></th>)}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {effectivePortfolioLedgerRows.map(row => <tr
-                      key={`portfolio-ledger-${row.id}`}
-                      id={`portfolio-trade-row-${row.id}`}
-                      className={`${focusedPortfolioTradeId === row.id ? 'focused' : ''} chartable-row`}
-                      onClick={() => setChartTrade(row)}
-                      title="Open Binance live chart"
-                    >
-                      <td>{formatTradeLabel(row.id)}</td>
-                      <td><strong>{row.symbol}</strong></td>
-                      <td><span className="strategy-cell">{row.strategyName}</span></td>
-                      <td><span className={`status-pill broker ${row.executionStatus === 'live_accepted' ? 'live' : row.executionStatus === 'test_accepted' ? 'test' : row.executionStatus === 'pending' ? 'open' : 'loss'}`}>{formatBrokerStatusLabel(row.executionStatus)}</span></td>
-                      <td><span className={`status-pill ${row.status.toLowerCase()}`}>{row.status}</span></td>
-                      <td><SideBadge side={row.side} /></td>
-                      <td><span className="ledger-venue-cell"><strong>{row.market === 'futures' ? `Futures x${Math.max(1, leverageValue)}` : 'Spot'}</strong></span></td>
-                      <td>
-                        <span className="portfolio-allocation-cell">
-                          <strong>{typeof row.allocationPct === 'number' ? `${row.allocationPct.toFixed(1)}%` : '-'}</strong>
-                          <small>{typeof row.allocationAmount === 'number' ? fmtSignedUsdt(row.allocationAmount) : 'Capital slot'}</small>
-                        </span>
-                      </td>
-                      <td>{formatExitModeLabel(row.exitMode)}</td>
-                      <td>{row.timeframe}</td>
-                      <td>{entryTime(row.openedAt)}</td>
-                      <td>{formatDuration(row.openedAt, row.closedAt)}</td>
-                      <td>{fmt(row.entry)}</td>
-                      <td>{row.marketPrice != null ? fmt(row.marketPrice) : '-'}</td>
-                      <td>{row.liquidationPrice != null ? fmt(row.liquidationPrice) : '-'}</td>
-                      <td>{formatTargetRiskRatio(row)}</td>
-                      <td className="ledger-pnl-cell">
-                        {row.pnlUsdt != null || row.roiPct != null
-                          ? <span className="portfolio-pnl-stack">
-                            <b className={`ledger-pnl-value ${(row.pnlUsdt ?? row.pnl) >= 0 ? 'good' : 'bad'}`}>{`${(row.pnlUsdt ?? 0) >= 0 ? '+' : ''}${(row.pnlUsdt ?? 0).toFixed(2)} USDT`}</b>
-                            <small className={(row.roiPct ?? row.pnl) >= 0 ? 'good' : 'bad'}>{`${(row.roiPct ?? row.pnl) >= 0 ? '+' : ''}${(row.roiPct ?? row.pnl).toFixed(2)}%`}</small>
-                            {row.pnlSource && <small className="binance-read-label">Binance read</small>}
-                          </span>
-                          : <b className={`ledger-pnl-value ${row.pnl >= 0 ? 'good' : 'bad'}`}>{row.pnlLabel}</b>}
-                      </td>
-                    </tr>)}
-                  </tbody>
-                </table>
-              </div>}
-            </div>}
+            {!livePortfolioLoading && <BacktestTradesDetail
+              trades={portfolioTradeViews}
+              total={portfolioTradeViews.length}
+              loading={false}
+              error=""
+              stepMs={1}
+              base={effectiveStartingCapital || 100}
+              onChart={trade => { const row = effectivePortfolioLedgerRows.find(item => String(item.id) === trade.key); if (row) setChartTrade(row); }}
+              onExport={list => downloadTradeCsv(list, 1, effectiveStartingCapital || 100)}
+            />}
           </section>}
-          {portfolioWorkspaceTab === 'ledger' && <>
-          </>}
       </section>}
 
       {portalView === 'admin' && adminWorkspaceTab === 'strategies' && <section className="premium-panel public-ops-panel open">
@@ -8639,40 +8542,43 @@ function buildTimeframeInsights(signals: Signal[], strategies: { id: string; nam
 }
 
 
+// Maps accepted rows to the backtest trade shape; capital compounds in close order (units of 100).
+function signalRowsToTradeViews(rows: SignalTradeRow[]): BacktestTradeView[] {
+  const closedInOrder = rows.filter(row => row.status !== 'OPEN').sort((a, b) => (a.closedAt ?? a.openedAt) - (b.closedAt ?? b.openedAt));
+  const capitalAfter = new Map<string, number>();
+  let factor = 1;
+  for (const row of closedInOrder) {
+    factor *= 1 + row.pnl / 100;
+    capitalAfter.set(String(row.id), factor);
+  }
+  return [...rows].sort((a, b) => a.openedAt - b.openedAt).map(row => {
+    const closed = row.status !== 'OPEN';
+    const exitTime = closed ? (row.closedAt ?? row.openedAt) : Date.now();
+    return {
+      key: String(row.id),
+      symbol: row.symbol,
+      timeframe: row.timeframe,
+      entryTime: row.openedAt,
+      exitTime,
+      entry: row.entry,
+      exit: closed ? (row.exitPrice ?? row.entry) : (row.marketPrice ?? row.entry),
+      stop: row.stopLoss,
+      target: row.takeProfit,
+      exitReason: closed ? (row.status === 'WIN' ? 'target' : 'stop') : 'open',
+      bars: exitTime - row.openedAt,
+      netPct: row.pnl,
+      capital: 100 * (capitalAfter.get(String(row.id)) ?? factor),
+    };
+  });
+}
+
 // One demo profile: its settings, total demo capital, summary cards and a trade table laid out like the backtest.
 function DemoProfileView({ name, rows, settings, onSettingsChange, stats, tickers }: { name: string; rows: SignalTradeRow[]; settings: DemoProfileSettings; onSettingsChange: (patch: Partial<DemoProfileSettings>) => void; stats: Stat[]; tickers: Map<string, Ticker> }) {
   const [chart, setChart] = useState<{ trades: BacktestTradeView[]; focus: BacktestTradeView | null; timeframe: BacktestTimeframe } | null>(null);
   const coinOptions = useMemo(() => [...tickers.keys()].filter(symbol => symbol.endsWith('USDT')).sort(), [tickers]);
   const timeframeSelection = settings.timeframes.length ? settings.timeframes : DEMO_TIMEFRAMES;
   const strategySelection = settings.strategyIds.length ? settings.strategyIds : stats.map(item => item.strategyId);
-  const views = useMemo<BacktestTradeView[]>(() => {
-    // Capital compounds with each closed trade in the order the trades closed.
-    const closedInOrder = rows.filter(row => row.status !== 'OPEN').sort((a, b) => (a.closedAt ?? a.openedAt) - (b.closedAt ?? b.openedAt));
-    const capitalAfter = new Map<number, number>();
-    let factor = 1;
-    for (const row of closedInOrder) {
-      factor *= 1 + row.pnl / 100;
-      capitalAfter.set(row.id, factor);
-    }
-    return [...rows].sort((a, b) => a.openedAt - b.openedAt).map(row => {
-      const closed = row.status !== 'OPEN';
-      const exitTime = closed ? (row.closedAt ?? row.openedAt) : Date.now();
-      return {
-        symbol: row.symbol,
-        timeframe: row.timeframe,
-        entryTime: row.openedAt,
-        exitTime,
-        entry: row.entry,
-        exit: closed ? (row.exitPrice ?? row.entry) : (row.marketPrice ?? row.entry),
-        stop: row.stopLoss,
-        target: row.takeProfit,
-        exitReason: closed ? (row.status === 'WIN' ? 'target' : 'stop') : 'open',
-        bars: exitTime - row.openedAt,
-        netPct: row.pnl,
-        capital: 100 * (capitalAfter.get(row.id) ?? factor)
-      };
-    });
-  }, [rows]);
+  const views = useMemo(() => signalRowsToTradeViews(rows), [rows]);
   const closedRows = rows.filter(row => row.status !== 'OPEN');
   const finalFactor = closedRows.reduce((factor, row) => factor * (1 + row.pnl / 100), 1);
   const capital = DEMO_CAPITAL_USDT * finalFactor;

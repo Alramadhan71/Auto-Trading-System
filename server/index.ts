@@ -191,6 +191,10 @@ type LiveExecutionRules = {
   portfolioFloorEnabled: boolean;
   portfolioFloorTriggerPct: number;
   portfolioFloorLockPct: number;
+  strategyScope: 'all' | 'single';
+  strategyId: string;
+  coinScope: 'all' | 'single';
+  coin: string;
 };
 
 type LedgerSimulationSettings = {
@@ -1178,7 +1182,11 @@ let liveExecutionRules: LiveExecutionRules = {
   trailingGapPct: 0.8,
   portfolioFloorEnabled: true,
   portfolioFloorTriggerPct: 13,
-  portfolioFloorLockPct: 8
+  portfolioFloorLockPct: 8,
+  strategyScope: 'all',
+  strategyId: '',
+  coinScope: 'all',
+  coin: ''
 };
 let ledgerSimulationSettings: LedgerSimulationSettings = {
   enabled: true,
@@ -2258,7 +2266,11 @@ function buildLiveExecutionRulesPatch(input: Partial<LiveExecutionRules>): LiveE
     trailingGapPct: Math.max(0.1, Math.min(20, toFiniteNumber(input.trailingGapPct, liveExecutionRules.trailingGapPct))),
     portfolioFloorEnabled: input.portfolioFloorEnabled !== false,
     portfolioFloorTriggerPct: Math.max(0.1, Math.min(200, toFiniteNumber(input.portfolioFloorTriggerPct, liveExecutionRules.portfolioFloorTriggerPct))),
-    portfolioFloorLockPct: Math.max(0, Math.min(200, toFiniteNumber(input.portfolioFloorLockPct, liveExecutionRules.portfolioFloorLockPct)))
+    portfolioFloorLockPct: Math.max(0, Math.min(200, toFiniteNumber(input.portfolioFloorLockPct, liveExecutionRules.portfolioFloorLockPct))),
+    strategyScope: input.strategyScope === 'single' ? 'single' as const : 'all' as const,
+    strategyId: String(input.strategyId ?? '').slice(0, 64),
+    coinScope: input.coinScope === 'single' ? 'single' as const : 'all' as const,
+    coin: String(input.coin ?? '').trim().toUpperCase().slice(0, 20)
   };
 }
 
@@ -3606,6 +3618,8 @@ async function evaluateExecutionCandidate(signal: TradeSignal) {
   if (riskControlUntil && riskControlUntil <= Date.now()) futuresRiskControlCooldown.delete(signal.symbol);
   if (rules.ruleToggles.tradingVenue && rules.venueMode !== 'both' && signal.market !== rules.venueMode) failedRules.push('Trading Venue');
   if (signal.market === 'spot' && signal.side !== 'LONG') failedRules.push('Allowed Direction');
+  if (rules.strategyScope === 'single' && rules.strategyId && signal.strategyId !== rules.strategyId) failedRules.push('Strategy Filter');
+  if (rules.coinScope === 'single' && rules.coin && signal.symbol !== rules.coin) failedRules.push('Coin Filter');
   if (signal.market === 'futures' && rules.ruleToggles.allowedDirection && rules.allowedDirection === 'long-only' && signal.side !== 'LONG') failedRules.push('Allowed Direction');
   if (signal.market === 'futures' && rules.ruleToggles.allowedDirection && rules.allowedDirection === 'short-only' && signal.side !== 'SHORT') failedRules.push('Allowed Direction');
   const rankedStrategyIds = getRankedStrategyIds();
@@ -8535,7 +8549,7 @@ app.get('/api/portfolio/live-summary', requireAuth, async (req, res) => {
     const cacheKey = JSON.stringify({
       summaryOnly: true,
       range, customFrom, customTo, statusFilter, sideFilter, marketFilter, timeframeFilter, modeFilter, acceptedKind, rejectedKind,
-      signalVersion: `${executionSignals.length}:${executionSignals[0]?.id ?? 0}:${executionSignals[0]?.closedAt ?? 0}:${liveExecutionRules.executionMode}:${liveExecutionRules.maxTrades}:${liveExecutionRules.executionSource}:${liveExecutionRules.venueMode}:${liveExecutionRules.allowedDirection}`
+      signalVersion: `${executionSignals.length}:${executionSignals[0]?.id ?? 0}:${executionSignals[0]?.closedAt ?? 0}:${liveExecutionRules.executionMode}:${liveExecutionRules.maxTrades}:${liveExecutionRules.executionSource}:${liveExecutionRules.venueMode}:${liveExecutionRules.allowedDirection}:${liveExecutionRules.strategyScope}:${liveExecutionRules.strategyId}:${liveExecutionRules.coinScope}:${liveExecutionRules.coin}`
     });
     const cached = livePortfolioCache.get(cacheKey);
     if (cached && Date.now() - cached.createdAt < 3000) {
@@ -8666,7 +8680,7 @@ app.get('/api/portfolio/live-ledger', requireAuth, async (req, res) => {
     const rejectedQuery = String(req.query.rejectedQuery ?? sharedQuery).trim().toUpperCase();
     const cacheKey = JSON.stringify({
       range, customFrom, customTo, statusFilter, sideFilter, marketFilter, timeframeFilter, modeFilter, acceptedKind, rejectedKind, acceptedQuery, rejectedQuery,
-      signalVersion: `${executionSignals.length}:${executionSignals[0]?.id ?? 0}:${executionSignals[0]?.closedAt ?? 0}:${liveExecutionRules.executionMode}:${liveExecutionRules.maxTrades}:${liveExecutionRules.executionSource}:${liveExecutionRules.venueMode}:${liveExecutionRules.allowedDirection}`
+      signalVersion: `${executionSignals.length}:${executionSignals[0]?.id ?? 0}:${executionSignals[0]?.closedAt ?? 0}:${liveExecutionRules.executionMode}:${liveExecutionRules.maxTrades}:${liveExecutionRules.executionSource}:${liveExecutionRules.venueMode}:${liveExecutionRules.allowedDirection}:${liveExecutionRules.strategyScope}:${liveExecutionRules.strategyId}:${liveExecutionRules.coinScope}:${liveExecutionRules.coin}`
     });
     const cached = livePortfolioCache.get(cacheKey);
     if (cached && Date.now() - cached.createdAt < 3000) {
