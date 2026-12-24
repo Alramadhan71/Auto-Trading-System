@@ -24716,3 +24716,24 @@ body,
 .public-ops-panel .public-strategy-card > b { grid-column: 2; grid-row: 1; justify-self: end; }
 .public-ops-panel .public-strategy-card > small:nth-of-type(1) { grid-column: 1; grid-row: 2; }
 .public-ops-panel .public-strategy-card > small:nth-of-type(2) { grid-column: 2; grid-row: 2; justify-self: end; }
+
+/* ---- Live Auto Rules: single sheet (spot only) ---- */
+.live-rules-shell .live-rules-sheet-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; padding: 4px 4px 16px; border-bottom: 1px solid var(--line, rgba(148,163,184,.16)); }
+.live-rules-shell .live-rules-eyebrow { display: block; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted, #8a97aa); }
+.live-rules-shell .live-rules-sheet-head strong { display: block; margin-top: 6px; font-size: 24px; }
+.live-rules-sheet { padding: 0 4px; }
+.live-rules-group { margin-top: 26px; }
+.live-rules-group h3 { margin: 0 0 4px; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; color: var(--brand-text, #60a5fa); font-weight: 700; }
+.live-rules-row { display: grid; grid-template-columns: minmax(200px, 260px) 1fr minmax(120px, 200px); align-items: center; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--line, rgba(148,163,184,.16)); }
+.live-rules-name { font-weight: 600; font-size: 15px; }
+.live-rules-name small { display: block; margin-top: 3px; font-weight: 400; font-size: 12px; color: var(--muted, #8a97aa); }
+.live-rules-control { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.live-rules-control .selection-pill-row { display: flex; gap: 6px; flex-wrap: wrap; }
+.live-rules-fixed { display: inline-block; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line, rgba(148,163,184,.16)); font-size: 13px; color: var(--muted, #8a97aa); }
+.live-rules-value { text-align: right; font-weight: 600; font-size: 14px; }
+.live-rules-value small { display: block; font-weight: 400; font-size: 11px; color: var(--muted, #8a97aa); }
+.live-rules-actions { margin-top: 20px; justify-content: flex-end; }
+@media (max-width: 760px) { .live-rules-row { grid-template-columns: 1fr; } .live-rules-value { text-align: left; } }
+.live-rules-shell .live-rules-sheet-head strong, .live-rules-name, .live-rules-value { color: var(--brand-text, #e7edf6) !important; }
+.live-rules-name small, .live-rules-value small { color: var(--muted, #8a97aa) !important; }
+.live-rules-shell .live-rules-eyebrow { color: var(--muted, #8a97aa) !important; }

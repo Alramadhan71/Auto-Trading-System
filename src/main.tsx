@@ -4307,7 +4307,6 @@ function AutoTradePage({
   });
   const [allocationMethod, setAllocationMethod] = useState<'equal' | 'risk'>('equal');
   const [maxStrategyExposure, setMaxStrategyExposure] = useState(() => readAutoTradeSetting('autoTrade.maxStrategyExposure', '40'));
-  const [liveRulesMenu, setLiveRulesMenu] = useState<'market' | 'strategy' | 'positions' | 'risk'>('market');
   const [liveStrategyScope, setLiveStrategyScope] = useState<'all' | 'single'>('all');
   const [liveStrategyId, setLiveStrategyId] = useState('');
   const [liveCoinScope, setLiveCoinScope] = useState<'all' | 'single'>('all');
@@ -5860,7 +5859,7 @@ function AutoTradePage({
     if (portalView !== 'user' && portalView !== 'admin') return;
     api<{ ok: boolean; rules: LiveRulesPayload }>('/api/live-rules')
       .then(({ rules }) => {
-        setVenueMode(rules.venueMode === 'futures' || rules.venueMode === 'both' ? rules.venueMode : 'spot');
+        setVenueMode('spot');
         setLiveExecutionMode(rules.executionMode === 'live' ? 'live' : 'test');
         setLiveRuleToggles({ ...defaultLiveRuleToggles, ...(rules.ruleToggles ?? {}) });
         setRiskPerTrade(String(rules.riskPerTrade));
@@ -6876,196 +6875,138 @@ function AutoTradePage({
             </>}
           </section>}
           {portfolioWorkspaceTab === 'rules' && autoMode === 'live' && <section className="portfolio-card live-rules-shell open">
-            <div className="live-rules-toggle">
-              <div className="live-rules-toggle-main">
+            <div className="live-rules-sheet-head">
+              <div>
+                <span className="live-rules-eyebrow">Portfolio · Auto-Trade Settings</span>
                 <strong>Live Auto Rules</strong>
-                <span>{venueMode === 'both' ? `Both | ${allowedDirection === 'both' ? 'Long+Short' : allowedDirection === 'long-only' ? 'Long' : 'Short'} | ${leverageValue}x` : venueMode === 'futures' ? `${allowedDirection === 'both' ? 'Both' : allowedDirection === 'long-only' ? 'Long' : 'Short'} | ${leverageValue}x | ${futuresMarginMode}` : 'Spot | Long only'} | {openTradeLimitUnlimited ? 'Unlimited' : `${Math.max(1, Number(customOpenTradeLimit) || 6)} max`} | {liveExecutionMode.toUpperCase()}</span>
               </div>
               <div className="live-rules-badge-row">
-                <span className="nav-badge subtle">{venueMode === 'both' ? 'Both' : venueMode === 'spot' ? 'Spot' : 'Futures'}</span>
+                <span className="nav-badge subtle">Spot</span>
                 <span className={`nav-badge ${liveExecutionMode === 'live' ? 'glow' : 'subtle'}`}>{liveExecutionMode === 'live' ? 'Live' : 'Test'}</span>
+                <span className="nav-badge subtle">{openTradeLimitUnlimited ? 'Unlimited' : `${Math.max(1, Number(customOpenTradeLimit) || 6)} max`}</span>
               </div>
             </div>
-            <>
-            <div className="live-rules-layout">
-              <nav className="live-rules-menu" aria-label="Auto-trade settings sections">
-                <button type="button" className={liveRulesMenu === 'market' ? 'active' : ''} onClick={() => setLiveRulesMenu('market')}><strong>Market</strong><small>Venue, direction, close</small></button>
-                <button type="button" className={liveRulesMenu === 'strategy' ? 'active' : ''} onClick={() => setLiveRulesMenu('strategy')}><strong>Strategy</strong><small>Strategy and coin scope</small></button>
-                <button type="button" className={liveRulesMenu === 'positions' ? 'active' : ''} onClick={() => setLiveRulesMenu('positions')}><strong>Positions</strong><small>Open limit and sizing</small></button>
-                <button type="button" className={liveRulesMenu === 'risk' ? 'active' : ''} onClick={() => setLiveRulesMenu('risk')}><strong>Risk</strong><small>Daily loss protection</small></button>
-              </nav>
-              <div className="live-rules-panel-grid">
-              <div className={`venue-switch-panel live-rules-panel-card live-venue-direction-card ${liveRulesMenu === 'market' ? '' : 'rules-hidden'}`}>
-                <div className="venue-switch-head">
-                  <strong>Market</strong>
+            <div className="live-rules-sheet">
+              <div className="live-rules-group">
+                <h3>Market</h3>
+                <div className="live-rules-row">
+                  <div className="live-rules-name">Venue<small>Market the system trades</small></div>
+                  <div className="live-rules-control"><span className="live-rules-fixed">Spot</span></div>
+                  <div className="live-rules-value">Spot</div>
                 </div>
-                <div className="live-venue-direction-controls">
-                  <div className="venue-switch">
-                    <button
-                      type="button"
-                      className={venueMode === 'both' ? 'active' : ''}
-                      onClick={() => {
-                        setVenueMode('both');
-                        if (allowedDirection === 'long-only') setAllowedDirection('both');
-                      }}
-                    >
-                      Both
-                    </button>
-                    <button type="button" className={venueMode === 'spot' ? 'active' : ''} onClick={() => setVenueMode('spot')}>Spot</button>
-                    <button
-                      type="button"
-                      className={venueMode === 'futures' ? 'active' : ''}
-                      onClick={() => {
-                        setVenueMode('futures');
-                        if (venueMode === 'spot' && allowedDirection === 'long-only') setAllowedDirection('both');
-                      }}
-                    >
-                      Futures
-                    </button>
+                <div className="live-rules-row">
+                  <div className="live-rules-name">Direction<small>Spot accepts long-only buy orders</small></div>
+                  <div className="live-rules-control"><span className="live-rules-fixed">Long only</span></div>
+                  <div className="live-rules-value">Long only</div>
+                </div>
+                <div className="live-rules-row">
+                  <div className="live-rules-name">Close all<small>Close every open spot position now</small></div>
+                  <div className="live-rules-control">
+                    <button type="button" className="danger-action-button" onClick={() => closeAllVenuePositions('spot')} disabled={portalView !== 'admin' || !binanceConnection.connected}>Close All Spot</button>
                   </div>
-                  {venueMode === 'spot' && <small className="selection-footnote">Spot execution accepts long-only buy orders.</small>}
-                  {venueMode === 'both' && <small className="selection-footnote">Spot LONG buys and Futures signals can pass together.</small>}
+                  <div className="live-rules-value">Manual<small>no automatic action</small></div>
                 </div>
               </div>
-              {venueMode !== 'spot' && <div className={`selection-control-card live-rules-panel-card live-futures-direction-card ${liveRulesMenu === 'market' ? '' : 'rules-hidden'}`}>
-                <span className="field-label-inline"><FieldHint label="Position Side" hint="Choose which futures signals are allowed to become real Binance orders." /><small className="field-priority">Futures</small></span>
-                <div className="selection-pill-row">
-                  {([
-                    ['both', 'Both'],
-                    ['long-only', 'Long'],
-                    ['short-only', 'Short']
-                  ] as const).map(([value, label]) => <button
-                    key={value}
-                    type="button"
-                    className={allowedDirection === value ? 'active' : ''}
-                    onClick={() => setAllowedDirection(value)}
-                  >
-                    {label}
-                  </button>)}
-                </div>
-                <small className="selection-footnote">
-                  {allowedDirection === 'both'
-                    ? 'Both LONG and SHORT futures signals can pass this rule.'
-                    : allowedDirection === 'long-only'
-                      ? 'SHORT futures signals will be rejected by Allowed Direction.'
-                      : 'LONG futures signals will be rejected by Allowed Direction.'}
-                </small>
-              </div>}
-              <div className={`selection-control-card live-rules-panel-card ${liveRulesMenu === 'market' ? '' : 'rules-hidden'}`}>
-                {venueMode === 'spot' && <button
-                  type="button"
-                  className="danger-action-button"
-                  onClick={() => closeAllVenuePositions('spot')}
-                  disabled={portalView !== 'admin' || !binanceConnection.connected}
-                >
-                  Close All Spot
-                </button>}
-                {venueMode === 'futures' && <button
-                  type="button"
-                  className="danger-action-button"
-                  onClick={() => closeAllVenuePositions('futures')}
-                  disabled={portalView !== 'admin' || !binanceConnection.connected}
-                >
-                  Close All Futures
-                </button>}
-                {venueMode === 'both' && <button
-                  type="button"
-                  className="danger-action-button"
-                  onClick={() => closeAllVenuePositions('both')}
-                  disabled={portalView !== 'admin' || !binanceConnection.connected}
-                >
-                  Close All Spot + Futures
-                </button>}
-              </div>
-              <div className={`selection-control-card live-rules-panel-card ${liveRulesMenu === 'strategy' ? '' : 'rules-hidden'}`}>
-                <LedgerOptionDropdown<string>
-                  label="Strategy"
-                  value={liveStrategyScope === 'single' ? liveStrategyId : 'all'}
-                  options={[{ value: 'all', label: 'All strategies' }, ...liveStrategyOptions]}
-                  onChange={value => {
-                    if (value === 'all') { setLiveStrategyScope('all'); return; }
-                    setLiveStrategyScope('single');
-                    setLiveStrategyId(value);
-                  }}
-                />
-              </div>
-              <div className={`selection-control-card live-rules-panel-card ${liveRulesMenu === 'strategy' ? '' : 'rules-hidden'}`}>
-                <LedgerOptionDropdown<'single' | 'all'>
-                  label="Coins"
-                  value={liveCoinScope}
-                  options={[{ value: 'single', label: 'One coin' }, { value: 'all', label: 'All coins' }]}
-                  onChange={setLiveCoinScope}
-                />
-                {liveCoinScope === 'single' && <BacktestSymbolPicker value={liveCoin} options={liveCoinOptions} onChange={setLiveCoin} />}
-              </div>
-              <div className={`selection-control-card live-rules-panel-card live-rule-wide ${liveRulesMenu === 'positions' ? '' : 'rules-hidden'}`}>
-                <span className="field-label-inline"><FieldHint label="Max Open Positions" hint="Unlimited bypasses the limit. Custom keeps a fixed maximum number of concurrent accepted trades." /><small className="field-priority">Core</small></span>
-                <div className="selection-pill-row">
-                  <button type="button" className={openTradeLimitUnlimited ? 'active' : ''} onClick={() => setMaxTrades('999')}>Unlimited</button>
-                  <button type="button" className={!openTradeLimitUnlimited ? 'active' : ''} onClick={() => setMaxTrades(customOpenTradeLimit || '6')}>Custom</button>
-                </div>
-                {!openTradeLimitUnlimited && <label className="selection-inline-input live-rule-input">
-                  <span>Max positions</span>
-                  <input
-                    type="number"
-                    min="1"
-                    step="1"
-                    value={customOpenTradeLimit}
-                    onChange={event => {
-                      const next = event.target.value.replace(/[^\d]/g, '');
-                      setCustomOpenTradeLimit(next);
-                      setMaxTrades(next || '6');
-                    }}
-                  />
-                </label>}
-              </div>
-              <div className={`selection-control-card live-rules-panel-card ${liveRulesMenu === 'risk' ? '' : 'rules-hidden'}`}>
-                <span className="field-label-inline"><FieldHint label="Daily Loss Limit %" hint="Once accepted trades for today hit the loss limit, the server stops taking more trades." /><small className="field-priority">Safety</small></span>
-                <div className="selection-pill-row">
-                  <button type="button" className={!dailyLossUsesCustom ? 'active' : ''} onClick={() => setDailyLoss('3')}>3%</button>
-                  <button type="button" className={dailyLossUsesCustom ? 'active' : ''} onClick={() => setDailyLoss(customDailyLossLimit || '5')}>Custom</button>
-                </div>
-                {dailyLossUsesCustom && <label className="selection-inline-input live-rule-input">
-                  <span>Custom loss limit %</span>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.1"
-                    value={customDailyLossLimit}
-                    onChange={event => {
-                      const next = event.target.value.replace(/[^\d.]/g, '');
-                      setCustomDailyLossLimit(next);
-                      setDailyLoss(next);
-                    }}
-                  />
-                </label>}
-              </div>
-              <div className={`selection-control-card live-rules-panel-card live-rule-locked ${liveRulesMenu === 'positions' ? '' : 'rules-hidden'}`}>
-                <span className="field-label-inline"><FieldHint label="Position Sizing" hint="Live allocation is locked to equal split so accepted trades are sized consistently." /><small className="field-priority">Core</small></span>
-                <div className="selection-pill-row">
-                  <button type="button" className="active" disabled>Equal Split</button>
-                </div>
-              </div>
-              {venueMode !== 'spot' && <div className="selection-control-card live-rules-panel-card live-rule-wide live-futures-rule-card">
-                <span className="field-label-inline"><FieldHint label="Leverage & Margin" hint="Set leverage and margin behavior for futures execution." /><small className="field-priority">Futures</small></span>
-                <div className="live-futures-settings live-futures-settings-advanced">
-                  <LeverageSlider value={leverageValue} tone={leverageTone} onChange={setFuturesLeverage} />
-                  <div className="selection-pill-row live-margin-mode-row">
-                    {([
-                      ['isolated', 'Isolated'],
-                      ['cross', 'Cross']
-                    ] as const).map(([value, label]) => <button key={value} className={futuresMarginMode === value ? 'active' : ''} onClick={() => setFuturesMarginMode(value)}>
-                      {label}
-                    </button>)}
+
+              <div className="live-rules-group">
+                <h3>Strategy and coins</h3>
+                <div className="live-rules-row">
+                  <div className="live-rules-name">Strategy<small>One strategy or all enabled</small></div>
+                  <div className="live-rules-control">
+                    <LedgerOptionDropdown<string>
+                      label="Strategy"
+                      value={liveStrategyScope === 'single' ? liveStrategyId : 'all'}
+                      options={[{ value: 'all', label: 'All strategies' }, ...liveStrategyOptions]}
+                      onChange={value => {
+                        if (value === 'all') { setLiveStrategyScope('all'); return; }
+                        setLiveStrategyScope('single');
+                        setLiveStrategyId(value);
+                      }}
+                    />
                   </div>
+                  <div className="live-rules-value">{liveStrategyScope === 'single' ? 'One strategy' : 'All enabled'}</div>
                 </div>
-              </div>}
-            </div>
+                <div className="live-rules-row">
+                  <div className="live-rules-name">Coins<small>One coin or all coins</small></div>
+                  <div className="live-rules-control">
+                    <LedgerOptionDropdown<'single' | 'all'>
+                      label="Coins"
+                      value={liveCoinScope}
+                      options={[{ value: 'single', label: 'One coin' }, { value: 'all', label: 'All coins' }]}
+                      onChange={setLiveCoinScope}
+                    />
+                    {liveCoinScope === 'single' && <BacktestSymbolPicker value={liveCoin} options={liveCoinOptions} onChange={setLiveCoin} />}
+                  </div>
+                  <div className="live-rules-value">{liveCoinScope === 'single' ? liveCoin : 'All coins'}</div>
+                </div>
+              </div>
+
+              <div className="live-rules-group">
+                <h3>Positions</h3>
+                <div className="live-rules-row">
+                  <div className="live-rules-name">Max open positions<small>Trades open at the same time</small></div>
+                  <div className="live-rules-control">
+                    <div className="selection-pill-row">
+                      <button type="button" className={openTradeLimitUnlimited ? 'active' : ''} onClick={() => setMaxTrades('999')}>Unlimited</button>
+                      <button type="button" className={!openTradeLimitUnlimited ? 'active' : ''} onClick={() => setMaxTrades(customOpenTradeLimit || '6')}>Custom</button>
+                    </div>
+                    {!openTradeLimitUnlimited && <label className="selection-inline-input live-rule-input">
+                      <span>Max positions</span>
+                      <input
+                        type="number"
+                        min="1"
+                        step="1"
+                        value={customOpenTradeLimit}
+                        onChange={event => {
+                          const next = event.target.value.replace(/[^\d]/g, '');
+                          setCustomOpenTradeLimit(next);
+                          setMaxTrades(next || '6');
+                        }}
+                      />
+                    </label>}
+                  </div>
+                  <div className="live-rules-value">{openTradeLimitUnlimited ? 'Unlimited' : Math.max(1, Number(customOpenTradeLimit) || 6)}</div>
+                </div>
+                <div className="live-rules-row">
+                  <div className="live-rules-name">Position sizing<small>Share of capital per trade</small></div>
+                  <div className="live-rules-control">
+                    <span className="live-rules-fixed">Equal split</span>
+                  </div>
+                  <div className="live-rules-value">Equal split<small>locked</small></div>
+                </div>
+              </div>
+
+              <div className="live-rules-group">
+                <h3>Risk</h3>
+                <div className="live-rules-row">
+                  <div className="live-rules-name">Daily loss limit<small>Stop taking trades for the day</small></div>
+                  <div className="live-rules-control">
+                    <div className="selection-pill-row">
+                      <button type="button" className={!dailyLossUsesCustom ? 'active' : ''} onClick={() => setDailyLoss('3')}>3%</button>
+                      <button type="button" className={dailyLossUsesCustom ? 'active' : ''} onClick={() => setDailyLoss(customDailyLossLimit || '5')}>Custom</button>
+                    </div>
+                    {dailyLossUsesCustom && <label className="selection-inline-input live-rule-input">
+                      <span>Custom loss limit %</span>
+                      <input
+                        type="number"
+                        min="0"
+                        step="0.1"
+                        value={customDailyLossLimit}
+                        onChange={event => {
+                          const next = event.target.value.replace(/[^\d.]/g, '');
+                          setCustomDailyLossLimit(next);
+                          setDailyLoss(next);
+                        }}
+                      />
+                    </label>}
+                  </div>
+                  <div className="live-rules-value">{dailyLossUsesCustom ? `${customDailyLossLimit || 0}%` : '3%'}</div>
+                </div>
+              </div>
             </div>
             <div className="shadow-rule-actions live-rules-actions">
               {rulesSaveMessage && <small className="admin-credential-message good">{rulesSaveMessage}</small>}
             </div>
-            </>
           </section>}
           {portfolioWorkspaceTab === 'summary' && <section className="portfolio-card workspace-summary-panel">
             <div className="portfolio-card-head">
