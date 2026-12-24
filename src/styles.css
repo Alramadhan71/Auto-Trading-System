@@ -24349,3 +24349,19 @@ body,
 .backtest-coins { display: grid; gap: 6px; }
 .backtest-coins > span { color: var(--muted); font-weight: 600; }
 .backtest-coins > p { margin: 0; line-height: 1.6; color: var(--text); word-break: break-word; }
+
+.backtest-form { grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); align-items: end; }
+.backtest-select, .backtest-coins, .backtest-coins-field { position: relative; display: grid; gap: 6px; min-width: 0; }
+.backtest-select-label { color: var(--muted); font-size: 13px; font-weight: 600; }
+.backtest-select-button { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; min-height: 42px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--border); background: var(--panel-strong); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; text-align: left; }
+.backtest-select-button:hover { background: var(--hover); }
+.backtest-select-menu, .backtest-coins-panel { position: absolute; top: calc(100% + 6px); left: 0; right: 0; z-index: 40; max-height: 360px; overflow: auto; padding: 6px; border-radius: 14px; border: 1px solid var(--border); background: var(--panel-strong); box-shadow: 0 18px 40px rgba(0, 0, 0, 0.28); }
+.backtest-select-item { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 9px; color: var(--text); cursor: pointer; }
+.backtest-select-item:hover { background: var(--hover); }
+.backtest-select-item input { accent-color: var(--accent); width: 16px; height: 16px; }
+.backtest-select-all { margin-top: 4px; border-top: 1px solid var(--border); border-radius: 0 0 9px 9px; font-weight: 600; }
+.backtest-coins-search { width: 100%; min-height: 36px; margin-bottom: 8px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel-soft); color: var(--text); font: inherit; }
+.backtest-coins-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 6px; }
+.backtest-coin-pill { padding: 6px 10px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel-soft); color: var(--text); font-size: 12px; font-weight: 600; text-align: center; white-space: nowrap; }
+.backtest-estimate { color: var(--muted); font-size: 13px; }
+.backtest-actions { align-items: center; justify-content: space-between; }

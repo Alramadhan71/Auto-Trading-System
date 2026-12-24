@@ -9178,7 +9178,13 @@ async function fetchBinanceKlinesRange(market: TradingVenue, symbol: string, tim
   const out: Candle[] = [];
   let cursor = from;
   while (cursor < to) {
-    const response = await fetch(`${baseUrl}${route}?symbol=${symbol}&interval=${timeframe}&startTime=${cursor}&endTime=${to}&limit=1000`, { signal: AbortSignal.timeout(20_000) });
+    const url = `${baseUrl}${route}?symbol=${symbol}&interval=${timeframe}&startTime=${cursor}&endTime=${to}&limit=1000`;
+    let response = await fetch(url, { signal: AbortSignal.timeout(20_000) });
+    if (response.status === 429 || response.status === 418) {
+      // Rate limited: back off once, then try again.
+      await new Promise(resolve => setTimeout(resolve, 3000));
+      response = await fetch(url, { signal: AbortSignal.timeout(20_000) });
+    }
     if (!response.ok) throw new Error(`Binance klines failed (${response.status})`);
     const rows = await response.json() as unknown[][];
     if (!rows.length) break;
@@ -9187,8 +9193,6 @@ async function fetchBinanceKlinesRange(market: TradingVenue, symbol: string, tim
     }
     cursor = Number(rows[rows.length - 1][0]) + step;
     onProgress?.(Math.min(1, (cursor - from) / Math.max(1, to - from)));
-    // Stay well under Binance rate limits.
-    await new Promise(resolve => setTimeout(resolve, 150));
   }
   return out.filter(candle => candle.closeTime < Date.now());
 }
@@ -9206,11 +9210,23 @@ async function loadBacktestCandles(market: TradingVenue, symbol: string, timefra
   return out;
 }
 
-// Candles are downloaded fresh for every run, because prices move constantly. No disk cache.
+// Candles are downloaded fresh for every run. Nothing is written to disk.
+// A short memory cache (60 seconds, at most 12 entries) makes a repeat run with the same settings instant.
+const BACKTEST_MEMORY_CACHE = new Map<string, { at: number; candles: Candle[] }>();
 async function loadBacktestCandlesRaw(market: TradingVenue, symbol: string, timeframe: Timeframe, days: number, onProgress?: (ratio: number) => void): Promise<Candle[]> {
   const to = Date.now();
   const from = to - days * 86_400_000;
-  return fetchBinanceKlinesRange(market, symbol, timeframe, from, to, onProgress);
+  const key = `${market}|${symbol}|${timeframe}|${days}`;
+  const hit = BACKTEST_MEMORY_CACHE.get(key);
+  if (hit && to - hit.at < 60_000) return hit.candles;
+  const candles = await fetchBinanceKlinesRange(market, symbol, timeframe, from, to, onProgress);
+  BACKTEST_MEMORY_CACHE.set(key, { at: to, candles });
+  while (BACKTEST_MEMORY_CACHE.size > 12) {
+    const oldest = BACKTEST_MEMORY_CACHE.keys().next().value;
+    if (oldest === undefined) break;
+    BACKTEST_MEMORY_CACHE.delete(oldest);
+  }
+  return candles;
 }
 // Runs an async task over a list with a fixed number of tasks at a time.
 async function mapWithLimit<T, R>(items: T[], limit: number, task: (item: T) => Promise<R>): Promise<R[]> {
@@ -9424,7 +9440,8 @@ async function runBacktestJob(job: BacktestJob, request: BacktestJobRequest) {
       job.message = `Downloading ${timeframe} candles (${coins.length} coins, fresh)`;
       const datasets: { symbol: string; candles: Candle[] }[] = [];
       let downloaded = 0;
-      await mapWithLimit(coins, 5, async symbol => {
+      // Six downloads at a time keeps well under Binance's request-weight limit.
+      await mapWithLimit(coins, 6, async symbol => {
         try {
           const candles = await loadBacktestCandles('spot', symbol, timeframe, maxDays + warmupDays(BACKTEST_STEP_MS[timeframe] ?? 60_000));
           if (candles.length > 80) datasets.push({ symbol, candles });
@@ -9435,7 +9452,11 @@ async function runBacktestJob(job: BacktestJob, request: BacktestJobRequest) {
         downloaded += 1;
         job.progress = Math.round(((t + downloaded / coins.length * 0.3) / request.timeframes.length) * 100);
       });
-      if (!datasets.length) throw new Error(`No ${timeframe} candle data could be downloaded.`);
+      if (!datasets.length) {
+        // Skip this timeframe and keep going with the others.
+        job.message = `No ${timeframe} data, skipped`;
+        continue;
+      }
       datasets.forEach(d => usedCoins.add(d.symbol));
       for (let s = 0; s < chosen.length; s += 1) {
         const strategy = chosen[s];
@@ -9459,8 +9480,11 @@ async function runBacktestJob(job: BacktestJob, request: BacktestJobRequest) {
           rows.push({ strategyId: strategy.id, strategyName: strategy.name, timeframe, days, returnPct: picked.returnPct, trades: picked.trades });
         }
         job.progress = Math.round(((t + 0.3 + 0.7 * (s + 1) / chosen.length) / request.timeframes.length) * 100);
+        // Show what is finished so far; the table fills in as each strategy completes.
+        job.result = { rows: [...rows].sort((a, b) => b.returnPct - a.returnPct), coins: [...usedCoins].sort(), failedCoins, stepMs: BACKTEST_STEP_MS[timeframe] ?? 60_000 };
       }
     }
+    if (!rows.length) throw new Error('No candle data could be downloaded for the selected options.');
     rows.sort((a, b) => b.returnPct - a.returnPct);
     job.result = { rows, coins: [...usedCoins].sort(), failedCoins, stepMs: BACKTEST_STEP_MS[request.timeframes[0]] ?? 60_000 };
     job.progress = 100;

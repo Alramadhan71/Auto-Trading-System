@@ -3748,6 +3748,71 @@ function BacktestSymbolPicker({ value, options, onChange }: { value: string; opt
   </div>;
 }
 
+const BACKTEST_STEP_MS: Record<BacktestTimeframe, number> = { '1m': 60_000, '5m': 300_000, '10m': 600_000, '15m': 900_000, '1h': 3_600_000, '2h': 7_200_000, '4h': 14_400_000, '1d': 86_400_000 };
+
+// Rough number of Binance requests for a run (1000 candles per request, warm-up included), and the time at about 30 requests per second.
+function estimateBacktest(coinCount: number, timeframes: BacktestTimeframe[], maxDays: number) {
+  const requests = timeframes.reduce((sum, timeframe) => {
+    const fetchStep = timeframe === '10m' ? BACKTEST_STEP_MS['5m'] : BACKTEST_STEP_MS[timeframe];
+    const warmupDays = Math.ceil(100 * BACKTEST_STEP_MS[timeframe] / 86_400_000) + 1;
+    const candles = (maxDays + warmupDays) * 86_400_000 / fetchStep;
+    return sum + coinCount * Math.ceil(candles / 1000);
+  }, 0);
+  return { requests, seconds: Math.max(1, Math.round(requests / 30)) };
+}
+
+function BacktestMultiSelect<T extends string | number>({ label, options, selected, onChange, allLabel }: { label: string; options: { value: T; label: string }[]; selected: T[]; onChange: (next: T[]) => void; allLabel: string }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: MouseEvent) => {
+      if (ref.current && !ref.current.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [open]);
+  const allSelected = options.length > 0 && selected.length === options.length;
+  const summary = allSelected
+    ? allLabel
+    : selected.length === 0
+      ? 'None selected'
+      : selected.length === 1
+        ? options.find(option => option.value === selected[0])?.label ?? String(selected[0])
+        : `${selected.length} selected`;
+  return <div className="backtest-select" ref={ref}>
+    <span className="backtest-select-label">{label}</span>
+    <button type="button" className="backtest-select-button" aria-expanded={open} onClick={() => setOpen(value => !value)}>
+      <span>{summary}</span><span aria-hidden="true">{open ? '▴' : '▾'}</span>
+    </button>
+    {open && <div className="backtest-select-menu" role="listbox">
+      {options.map(option => <label key={String(option.value)} className="backtest-select-item">
+        <input type="checkbox" checked={selected.includes(option.value)} onChange={() => toggleItem(selected, option.value, onChange)} />
+        <span>{option.label}</span>
+      </label>)}
+      <label className="backtest-select-item backtest-select-all">
+        <input type="checkbox" checked={allSelected} onChange={() => onChange(allSelected ? [] : options.map(option => option.value))} />
+        <span>{allLabel}</span>
+      </label>
+    </div>}
+  </div>;
+}
+
+function BacktestCoinsPicker({ coins }: { coins: string[] }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const shown = coins.filter(coin => coin.includes(query.trim().toUpperCase()));
+  return <div className="backtest-coins">
+    <button type="button" className="backtest-select-button" aria-expanded={open} onClick={() => setOpen(value => !value)}>
+      <span>Included coins ({coins.length})</span><span aria-hidden="true">{open ? '▴' : '▾'}</span>
+    </button>
+    {open && <div className="backtest-coins-panel">
+      <input className="backtest-coins-search" placeholder="Search coin" value={query} onChange={event => setQuery(event.target.value)} />
+      <div className="backtest-coins-grid">{shown.map(coin => <span key={coin} className="backtest-coin-pill">{coin}</span>)}</div>
+    </div>}
+  </div>;
+}
+
 function BacktestPanel() {
   const [strategies, setStrategies] = useState<{ id: string; name: string }[]>([]);
   const [universe, setUniverse] = useState<string[]>([]);
@@ -3760,6 +3825,7 @@ function BacktestPanel() {
   const [job, setJob] = useState<BacktestJobView | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [failures, setFailures] = useState(0);
   const isRunning = job?.status === 'queued' || job?.status === 'running';
 
   useEffect(() => {
@@ -3775,20 +3841,32 @@ function BacktestPanel() {
       .catch(() => undefined);
   }, []);
 
+  // Polling retries a few times on a network hiccup before giving up.
   useEffect(() => {
     if (!job || (job.status !== 'queued' && job.status !== 'running')) return;
     const timer = window.setTimeout(() => {
       api<{ ok: boolean; job: BacktestJobView }>(`/api/backtest/jobs/${job.id}`)
-        .then(response => setJob(response.job))
-        .catch(() => setError('Lost connection to the backtest job.'));
-    }, 1500);
+        .then(response => {
+          setFailures(0);
+          setJob(response.job);
+        })
+        .catch(() => {
+          if (failures >= 4) {
+            setJob(current => current ? { ...current, status: 'error', error: 'Connection to the backtest was lost. Press Run again.' } : current);
+          } else {
+            setFailures(count => count + 1);
+            setJob(current => current ? { ...current } : current);
+          }
+        });
+    }, failures ? 2000 : 1000);
     return () => window.clearTimeout(timer);
-  }, [job]);
+  }, [job, failures]);
 
   const start = async () => {
     setError('');
     setBusy(true);
     setJob(null);
+    setFailures(0);
     try {
       const response = await api<{ ok: boolean; jobId: string }>('/api/backtest/jobs', {
         method: 'POST',
@@ -3803,32 +3881,35 @@ function BacktestPanel() {
     }
   };
 
-  const canRun = !busy && !isRunning && timeframes.length > 0 && strategyIds.length > 0 && windows.length > 0 && (scope === 'universe' || symbol.trim() !== '');
-  const heavy = scope === 'universe' && timeframes.includes('1m') && windows.some(days => days > 7);
-  const rows = job?.status === 'done' ? job.result?.rows ?? [] : null;
-  const result = job?.status === 'done' ? job.result : null;
+  const maxDays = windows.length ? Math.max(...windows) : 0;
+  const coinCount = scope === 'universe' ? universe.length : 1;
+  const heavy = scope === 'universe' && timeframes.includes('1m') && maxDays > 7;
+  const canRun = !busy && !isRunning && timeframes.length > 0 && strategyIds.length > 0 && windows.length > 0 && (scope === 'universe' || symbol.trim() !== '') && !heavy;
+  const estimate = timeframes.length && windows.length ? estimateBacktest(coinCount, timeframes, maxDays) : null;
+  const rows = job?.result?.rows ?? null;
   const periodLabel = (days: number) => BACKTEST_PERIODS.find(item => item.days === days)?.label ?? `${days} days`;
 
   return <section className="panel backtest-panel">
-    <div className="section-title"><h2>Strategy Backtest</h2><p>Spot only. Ranked by return: each trade uses full capital and the capital compounds trade by trade. Fees and slippage included.</p></div>
+    <div className="section-title"><h2>Strategy Backtest</h2><p>Spot only. Ranked by return: full capital per trade, compounding trade by trade. Fees and slippage included.</p></div>
     <div className="backtest-form">
       <LedgerOptionDropdown label="Coins" value={scope} options={[{ value: 'single', label: 'One coin' }, { value: 'universe', label: 'All 50 coins' }]} onChange={setScope} />
       {scope === 'single'
         ? <BacktestSymbolPicker value={symbol} options={catalog} onChange={setSymbol} />
-        : <div className="backtest-coins"><span>Included coins ({universe.length})</span><p>{universe.join(', ') || 'Loading...'}</p></div>}
+        : <div className="backtest-coins-field"><span className="backtest-select-label">Coins in this run</span><BacktestCoinsPicker coins={universe} /></div>}
+      <BacktestMultiSelect<BacktestTimeframe> label="Timeframes" options={BACKTEST_TIMEFRAMES.map(item => ({ value: item, label: item }))} selected={timeframes} onChange={setTimeframes} allLabel="All timeframes" />
+      <BacktestMultiSelect<string> label="Strategies" options={strategies.map(item => ({ value: item.id, label: item.name }))} selected={strategyIds} onChange={setStrategyIds} allLabel="All strategies" />
+      <BacktestMultiSelect<number> label="Period" options={BACKTEST_PERIODS.map(item => ({ value: item.days, label: item.label }))} selected={windows} onChange={setWindows} allLabel="All periods" />
     </div>
-    <div className="backtest-chips"><span>Timeframes</span>{BACKTEST_TIMEFRAMES.map(item => <button key={item} type="button" className={`backtest-chip${timeframes.includes(item) ? ' active' : ''}`} onClick={() => toggleItem(timeframes, item, setTimeframes)}>{item}</button>)}</div>
-    <div className="backtest-chips"><span>Strategies</span>{strategies.map(item => <button key={item.id} type="button" className={`backtest-chip${strategyIds.includes(item.id) ? ' active' : ''}`} onClick={() => toggleItem(strategyIds, item.id, setStrategyIds)}>{item.name}</button>)}</div>
-    <div className="backtest-chips"><span>Period</span>{BACKTEST_PERIODS.map(item => <button key={item.days} type="button" className={`backtest-chip${windows.includes(item.days) ? ' active' : ''}`} onClick={() => toggleItem(windows, item.days, setWindows)}>{item.label}</button>)}</div>
     <div className="backtest-actions">
+      <span className="backtest-estimate">{estimate ? `~${estimate.requests.toLocaleString('en-US')} requests · about ${estimate.seconds} s` : 'Choose at least one timeframe and one period'}</span>
       <button type="button" className="backtest-btn" onClick={start} disabled={!canRun}>Run backtest</button>
     </div>
     {heavy && <p className="backtest-note backtest-warn">1m on all 50 coins supports 1 and 7 days only. Remove the 30-day period or the 1m timeframe.</p>}
     {error && <p className="notifications-clear-error" role="alert">{error}</p>}
     {isRunning && job && <div className="backtest-progress"><div style={{ width: `${job.progress}%` }} /><span>{`${job.message} · ${job.progress}%`}</span></div>}
     {job?.status === 'error' && <p className="notifications-clear-error" role="alert">{job.error}</p>}
-    {result && <p className="backtest-note">Coins used: {result.coins.length}{result.failedCoins ? ` · skipped (no data): ${result.failedCoins}` : ''}</p>}
-    {rows && <table className="backtest-table backtest-compare">
+    {job?.result && <p className="backtest-note">{job.status === 'done' ? 'Final results' : 'Partial results, still running'} · Coins used: {job.result.coins.length}{job.result.failedCoins ? ` · skipped (no data): ${job.result.failedCoins}` : ''}</p>}
+    {rows && rows.length > 0 && <table className="backtest-table backtest-compare">
       <thead><tr><th>#</th><th>Strategy</th><th>Timeframe</th><th>Period</th><th>Return</th><th>Trades</th></tr></thead>
       <tbody>{rows.map((row, index) => <tr key={`${row.strategyId}-${row.timeframe}-${row.days}`}>
         <td>{index + 1}</td>
