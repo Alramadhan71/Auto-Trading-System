@@ -24491,3 +24491,107 @@ body,
 .public-ops-panel .premium-panel-body, .public-ops-panel > section { border-radius: 14px; }
 .sim-card-stats div { display: flex; flex-direction: column; gap: 3px; }
 .sim-card-stats dt, .sim-card-stats dd { display: block; margin: 0; }
+
+/* =====================================================================
+   Redesign: Auto-Trade Settings, Strategies, Signal Channel, Demo Overview
+   Scoped to the page containers so other pages are not affected.
+   ===================================================================== */
+
+/* ---- Shared hero header (Auto-Trade Settings, Strategies, Signal Channel) ---- */
+.live-rules-shell .live-rules-toggle,
+.public-ops-panel .public-ops-toggle {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+  padding: 22px 26px; margin: 0 0 18px; border-radius: 18px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--border));
+  background: radial-gradient(120% 160% at 0% 0%, color-mix(in srgb, var(--accent) 22%, transparent), transparent 60%), var(--panel-strong);
+  box-shadow: none;
+}
+.live-rules-shell .live-rules-toggle-main { display: grid; gap: 6px; }
+.live-rules-shell .live-rules-toggle-main strong,
+.public-ops-panel .public-ops-toggle h2 { font-size: 22px; font-weight: 800; letter-spacing: -0.01em; margin: 0; }
+.live-rules-shell .live-rules-toggle-main span,
+.public-ops-panel .public-ops-toggle > div > span { font-size: 13px; color: var(--soft-text); }
+.live-rules-shell .live-rules-badge-row,
+.public-ops-panel .live-rules-badge-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.live-rules-shell .live-rules-badge-row .nav-badge,
+.public-ops-panel .nav-badge { border-radius: 999px; padding: 6px 12px; font-size: 11px; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; }
+
+/* ---- Auto-Trade Settings ---- */
+.live-rules-shell { padding: 0; border: 0; background: transparent; box-shadow: none; }
+.live-rules-shell .live-rules-panel-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.live-rules-shell .live-rules-panel-grid > * { min-width: 0; }
+.live-rules-shell .selection-control-card,
+.live-rules-shell .venue-switch-panel {
+  position: relative; overflow: hidden; display: grid; align-content: start; gap: 12px; padding: 18px 18px 16px;
+  border-radius: 16px; border: 1px solid var(--border); background: var(--panel-strong);
+  transition: border-color 0.18s, transform 0.18s;
+}
+.live-rules-shell .selection-control-card:hover,
+.live-rules-shell .venue-switch-panel:hover { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
+.live-rules-shell .selection-control-card::before,
+.live-rules-shell .venue-switch-panel::before { content: ''; position: absolute; inset: 0 0 auto 0; height: 2px; background: linear-gradient(90deg, var(--accent), transparent 70%); opacity: 0.8; }
+.live-rules-shell .live-rule-wide { grid-column: span 2; }
+.live-rules-shell .live-rule-locked { opacity: 0.75; }
+.live-rules-shell .field-label-inline { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--soft-text); }
+.live-rules-shell .field-priority { font-size: 10px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--border); color: var(--soft-text); letter-spacing: 0.04em; }
+.live-rules-shell .selection-pill-row,
+.live-rules-shell .venue-switch { display: flex; gap: 4px; padding: 4px; border-radius: 12px; border: 1px solid var(--border); background: color-mix(in srgb, var(--panel-strong) 70%, #000 30%); }
+.live-rules-shell .selection-pill-row button,
+.live-rules-shell .venue-switch button { flex: 1; height: 36px; border: 0; border-radius: 9px; background: transparent; color: var(--soft-text); font-weight: 700; cursor: pointer; transition: background 0.15s, color 0.15s; }
+.live-rules-shell .selection-pill-row button:hover:not(:disabled),
+.live-rules-shell .venue-switch button:hover { color: var(--brand-text, #fff); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.live-rules-shell .selection-pill-row button.active,
+.live-rules-shell .venue-switch button.active { background: var(--accent); color: #fff; box-shadow: 0 8px 20px -10px var(--accent); }
+.live-rules-shell .selection-pill-row button:disabled { opacity: 0.6; cursor: default; }
+.live-rules-shell .selection-footnote,
+.live-rules-shell small { color: var(--soft-text); font-size: 12px; line-height: 1.5; }
+.live-rules-shell .live-rule-input { display: grid; gap: 6px; }
+.live-rules-shell .live-rule-input span { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--soft-text); }
+.live-rules-shell .live-rule-input input { height: 40px; border-radius: 10px; border: 1px solid var(--border); background: color-mix(in srgb, var(--panel-strong) 70%, #000 30%); color: inherit; padding: 0 12px; font-weight: 700; }
+.live-rules-shell .live-rules-actions { display: flex; justify-content: flex-end; padding-top: 6px; }
+.live-rules-shell .danger-action-button { height: 38px; border-radius: 10px; padding: 0 14px; font-weight: 800; }
+.live-rules-shell .selection-control-card .selection-inline-input input { width: 100%; }
+.live-rules-shell .live-futures-settings { display: grid; gap: 12px; }
+
+/* ---- Strategies ---- */
+.public-ops-panel { padding: 0; border: 0; background: transparent; box-shadow: none; }
+.public-ops-panel .public-ops-body { display: grid; gap: 16px; }
+.public-ops-panel .public-strategies-card {
+  display: grid; gap: 16px; padding: 22px; border-radius: 18px; border: 1px solid var(--border); background: var(--panel-strong);
+}
+.public-ops-panel .public-strategies-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.public-ops-panel .public-strategy-tools { display: flex; gap: 8px; flex-wrap: wrap; }
+.public-ops-panel .public-strategy-tools button { height: 36px; padding: 0 14px; border-radius: 10px; font-weight: 700; border: 1px solid var(--border); background: transparent; color: inherit; cursor: pointer; transition: border-color 0.15s, background 0.15s; }
+.public-ops-panel .public-strategy-tools button:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.public-ops-panel .public-strategy-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; }
+.public-ops-panel .public-strategy-grid > * {
+  display: grid; gap: 12px; padding: 18px; border-radius: 16px; border: 1px solid var(--border); background: color-mix(in srgb, var(--panel-strong) 80%, #000 20%);
+  transition: border-color 0.18s, transform 0.18s;
+}
+.public-ops-panel .public-strategy-grid > *:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); transform: translateY(-1px); }
+
+/* ---- Signal Channel ---- */
+.public-ops-panel .public-ops-bottomline { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; align-items: start; }
+.public-ops-panel .public-broadcast-card {
+  display: grid; gap: 16px; padding: 24px; border-radius: 18px; border: 1px solid var(--border); background: var(--panel-strong);
+}
+.public-ops-panel .public-broadcast-card input {
+  height: 42px; border-radius: 10px; border: 1px solid var(--border); background: color-mix(in srgb, var(--panel-strong) 70%, #000 30%); color: inherit; padding: 0 12px;
+}
+.public-ops-panel .public-broadcast-card button { height: 42px; border-radius: 10px; font-weight: 800; cursor: pointer; }
+
+/* ---- Demo Overview ---- */
+.simulation-compare-panel .section-title { margin-bottom: 16px; }
+.simulation-compare-panel .section-title h2 { font-size: 24px; font-weight: 800; letter-spacing: -0.01em; }
+.simulation-compare-grid { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+.simulation-compare-card {
+  padding: 20px; gap: 16px; border-radius: 18px;
+  background: linear-gradient(165deg, color-mix(in srgb, var(--accent) 9%, var(--panel-strong)), var(--panel-strong) 55%);
+  border: 1px solid var(--border);
+}
+.simulation-compare-card.is-running { border-color: color-mix(in srgb, var(--success) 45%, var(--border)); box-shadow: 0 16px 36px -28px var(--success); }
+.sim-card-head strong { font-size: 17px; font-weight: 800; }
+.sim-card-net strong { font-size: 34px; letter-spacing: -0.02em; }
+.sim-card-stats { padding-top: 4px; }
+.sim-card-stats div { padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--panel-strong) 60%, #000 40%); border: 1px solid var(--border); }
+.sim-card-foot { border-top: 0; padding-top: 0; font-size: 12px; }
