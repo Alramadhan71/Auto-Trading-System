@@ -3824,6 +3824,29 @@ function BacktestTopCards({ row }: { row: BacktestRow }) {
     <p className="backtest-note">{`Top result: ${row.strategyName} · ${row.timeframe} · ${periodText}`}</p>
   </div>;
 }
+function BacktestChoice<T extends string>({ label, options, value, onChange }: { label: string; options: { value: T; label: string }[]; value: T; onChange: (next: T) => void }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const close = (event: MouseEvent) => {
+      if (ref.current && !ref.current.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [open]);
+  return <div className="backtest-select" ref={ref}>
+    <span className="backtest-select-label">{label}</span>
+    <button type="button" className="backtest-select-button" aria-expanded={open} onClick={() => setOpen(current => !current)}>
+      <span>{options.find(option => option.value === value)?.label ?? value}</span><span aria-hidden="true">{open ? '▴' : '▾'}</span>
+    </button>
+    {open && <div className="backtest-select-menu" role="listbox">
+      {options.map(option => <button key={option.value} type="button" className={`backtest-select-item${option.value === value ? ' selected' : ''}`} onClick={() => { onChange(option.value); setOpen(false); }}>
+        <span>{option.label}</span>
+      </button>)}
+    </div>}
+  </div>;
+}
 function BacktestPanel() {
   const [strategies, setStrategies] = useState<{ id: string; name: string }[]>([]);
   const [universe, setUniverse] = useState<string[]>([]);
@@ -3903,7 +3926,7 @@ function BacktestPanel() {
   return <section className="panel backtest-panel">
     <div className="section-title"><h2>Strategy Backtest</h2><p>Spot only. Ranked by return: full capital per trade, compounding trade by trade. Fees and slippage included.</p></div>
     <div className="backtest-form">
-      <LedgerOptionDropdown label="Coins" value={scope} options={[{ value: 'single', label: 'One coin' }, { value: 'universe', label: 'All 50 coins' }]} onChange={setScope} />
+      <BacktestChoice<'single' | 'universe'> label="Coins" value={scope} options={[{ value: 'single', label: 'One coin' }, { value: 'universe', label: 'All 50 coins' }]} onChange={setScope} />
       {scope === 'single'
         ? <BacktestSymbolPicker value={symbol} options={catalog} onChange={setSymbol} />
         : <div className="backtest-coins-field"><span className="backtest-select-label">Coins in this run</span><BacktestCoinsPicker coins={universe} /></div>}
