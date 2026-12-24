@@ -3765,15 +3765,6 @@ function estimateBacktest(coinCount: number, timeframes: BacktestTimeframe[], ma
 
 function BacktestMultiSelect<T extends string | number>({ label, options, selected, onChange, allLabel }: { label: string; options: { value: T; label: string }[]; selected: T[]; onChange: (next: T[]) => void; allLabel: string }) {
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (event: MouseEvent) => {
-      if (ref.current && !ref.current.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
-  }, [open]);
   const allSelected = options.length > 0 && selected.length === options.length;
   const summary = allSelected
     ? allLabel
@@ -3782,22 +3773,40 @@ function BacktestMultiSelect<T extends string | number>({ label, options, select
       : selected.length === 1
         ? options.find(option => option.value === selected[0])?.label ?? String(selected[0])
         : `${selected.length} selected`;
-  return <div className="backtest-select" ref={ref}>
-    <span className="backtest-select-label">{label}</span>
-    <button type="button" className="backtest-select-button" aria-expanded={open} onClick={() => setOpen(value => !value)}>
-      <span>{summary}</span><span aria-hidden="true">{open ? '▴' : '▾'}</span>
-    </button>
-    {open && <div className="backtest-select-menu" role="listbox">
-      {options.map(option => <button key={String(option.value)} type="button" className={`backtest-select-item${selected.includes(option.value) ? ' selected' : ''}`} onClick={() => toggleItem(selected, option.value, onChange)}>
-        <span>{option.label}</span>
-      </button>)}
-      <button type="button" className={`backtest-select-item backtest-select-all${allSelected ? ' selected' : ''}`} onClick={() => onChange(allSelected ? [] : options.map(option => option.value))}>
-        <span>{allLabel}</span>
+  return <div
+    className={`ledger-option-field ledger-dropdown-field${open ? ' open' : ''}`}
+    onBlur={event => {
+      if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOpen(false);
+    }}
+  >
+    <span>{label}</span>
+    <span className="ledger-dropdown-control">
+      <button type="button" className="ledger-dropdown-trigger" onClick={() => setOpen(current => !current)}>
+        <strong>{summary}</strong>
       </button>
-    </div>}
+      <ChevronDown size={16} aria-hidden="true" />
+      {open && <span className="ledger-dropdown-menu">
+        {options.map(option => <button
+          key={String(option.value)}
+          type="button"
+          className={selected.includes(option.value) ? 'active' : ''}
+          onMouseDown={event => event.preventDefault()}
+          onClick={() => toggleItem(selected, option.value, onChange)}
+        >
+          {option.label}
+        </button>)}
+        <button
+          type="button"
+          className={allSelected ? 'active' : ''}
+          onMouseDown={event => event.preventDefault()}
+          onClick={() => onChange(allSelected ? [] : options.map(option => option.value))}
+        >
+          {allLabel}
+        </button>
+      </span>}
+    </span>
   </div>;
 }
-
 function BacktestCoinsPicker({ coins }: { coins: string[] }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -3822,29 +3831,6 @@ function BacktestTopCards({ row }: { row: BacktestRow }) {
       <article><span>Net result (from 100 USDT)</span><strong className={row.returnPct >= 0 ? 'good' : 'bad'}>{`${backtestUsd(row.returnPct)} · ${backtestPct(row.returnPct)}`}</strong></article>
     </div>
     <p className="backtest-note">{`Top result: ${row.strategyName} · ${row.timeframe} · ${periodText}`}</p>
-  </div>;
-}
-function BacktestChoice<T extends string>({ label, options, value, onChange }: { label: string; options: { value: T; label: string }[]; value: T; onChange: (next: T) => void }) {
-  const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement | null>(null);
-  useEffect(() => {
-    if (!open) return;
-    const close = (event: MouseEvent) => {
-      if (ref.current && !ref.current.contains(event.target as Node)) setOpen(false);
-    };
-    document.addEventListener('mousedown', close);
-    return () => document.removeEventListener('mousedown', close);
-  }, [open]);
-  return <div className="backtest-select" ref={ref}>
-    <span className="backtest-select-label">{label}</span>
-    <button type="button" className="backtest-select-button" aria-expanded={open} onClick={() => setOpen(current => !current)}>
-      <span>{options.find(option => option.value === value)?.label ?? value}</span><span aria-hidden="true">{open ? '▴' : '▾'}</span>
-    </button>
-    {open && <div className="backtest-select-menu" role="listbox">
-      {options.map(option => <button key={option.value} type="button" className={`backtest-select-item${option.value === value ? ' selected' : ''}`} onClick={() => { onChange(option.value); setOpen(false); }}>
-        <span>{option.label}</span>
-      </button>)}
-    </div>}
   </div>;
 }
 function BacktestPanel() {
@@ -3926,7 +3912,7 @@ function BacktestPanel() {
   return <section className="panel backtest-panel">
     <div className="section-title"><h2>Strategy Backtest</h2><p>Spot only. Ranked by return: full capital per trade, compounding trade by trade. Fees and slippage included.</p></div>
     <div className="backtest-form">
-      <BacktestChoice<'single' | 'universe'> label="Coins" value={scope} options={[{ value: 'single', label: 'One coin' }, { value: 'universe', label: 'All 50 coins' }]} onChange={setScope} />
+      <LedgerOptionDropdown label="Coins" value={scope} options={[{ value: 'single', label: 'One coin' }, { value: 'universe', label: 'All 50 coins' }]} onChange={setScope} />
       {scope === 'single'
         ? <BacktestSymbolPicker value={symbol} options={catalog} onChange={setSymbol} />
         : <div className="backtest-coins-field"><span className="backtest-select-label">Coins in this run</span><BacktestCoinsPicker coins={universe} /></div>}
