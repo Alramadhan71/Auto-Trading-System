@@ -929,6 +929,7 @@ function App() {
   const [query, setQuery] = useState('');
   const [marketMode, setMarketMode] = useState<MarketMode>('spot');
   const [strategies, setStrategies] = useState<Strategy[]>([]);
+  const [strategyCatalog, setStrategyCatalog] = useState<{ id: string; name: string; enabled: boolean }[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [timeframes, setTimeframes] = useState<Set<Timeframe>>(new Set(allTimeframes));
   const [exitModes, setExitModes] = useState<Set<ExitMode>>(new Set(['strategy-defined']));
@@ -989,9 +990,10 @@ function App() {
 
   // Strategies load on their own, so a slow market request elsewhere cannot hide them.
   useEffect(() => {
-    api<{ strategies: Strategy[]; selected: string[]; timeframes: Timeframe[]; exitModes: ExitMode[]; marketScope: StrategyMarketScope }>('/api/strategies')
+    api<{ strategies: Strategy[]; catalog?: { id: string; name: string; enabled: boolean }[]; selected: string[]; timeframes: Timeframe[]; exitModes: ExitMode[]; marketScope: StrategyMarketScope }>('/api/strategies')
       .then(st => {
         setStrategies(st.strategies);
+        setStrategyCatalog(st.catalog ?? []);
         setSelected(new Set(st.selected));
         setTimeframes(new Set(st.timeframes?.length ? st.timeframes : defaultSelectedTimeframes));
         setExitModes(new Set(st.exitModes?.length ? st.exitModes : ['strategy-defined']));
@@ -1530,7 +1532,7 @@ function App() {
           onLogout={handleAppLogout}
           logoutBusy={logoutBusy}
         />}
-        {page === 'auto-trade' && <AutoTradePage analysisStats={deferredStats} analysisNotifications={deferredNotifications} signals={deferredExecutionSignals} strategies={strategies} strategyMarketScope={strategyMarketScope} tickers={tickers} futuresTickers={futuresTickers} selected={selected} timeframes={timeframes} saveSelection={saveSelection} logoutSignal={logoutSignal} logoutBusy={logoutBusy} marketLabel={marketLabel} initialPortalView={autoTradePortalView} onMarketHome={() => navigateToPage('home')} onDashboard={() => navigateToPage('dashboard')} onLogout={handleAppLogout} onAuthChange={setAppSessionUser} onLoginSuccess={enterDashboardAfterLogin} onPortalViewChange={setAutoTradePortalView} />}
+        {page === 'auto-trade' && <AutoTradePage analysisStats={deferredStats} analysisNotifications={deferredNotifications} signals={deferredExecutionSignals} strategies={strategies} strategyCatalog={strategyCatalog} strategyMarketScope={strategyMarketScope} tickers={tickers} futuresTickers={futuresTickers} selected={selected} timeframes={timeframes} saveSelection={saveSelection} logoutSignal={logoutSignal} logoutBusy={logoutBusy} marketLabel={marketLabel} initialPortalView={autoTradePortalView} onMarketHome={() => navigateToPage('home')} onDashboard={() => navigateToPage('dashboard')} onLogout={handleAppLogout} onAuthChange={setAppSessionUser} onLoginSuccess={enterDashboardAfterLogin} onPortalViewChange={setAutoTradePortalView} />}
       </main>
       {chartOpen && <SymbolChartPanel
         symbol={chartSymbol}
@@ -4191,6 +4193,7 @@ function AnalysisPanel({ view, stats, signals, tickers, futuresTickers, notifica
 function AutoTradePage({
   signals,
   strategies,
+  strategyCatalog,
   strategyMarketScope,
   tickers,
   futuresTickers,
@@ -4212,6 +4215,7 @@ function AutoTradePage({
 }: {
   signals: Signal[];
   strategies: Strategy[];
+  strategyCatalog: { id: string; name: string; enabled: boolean }[];
   strategyMarketScope: StrategyMarketScope;
   tickers: Map<string, Ticker>;
   futuresTickers: Map<string, Ticker>;
@@ -6905,7 +6909,7 @@ function AutoTradePage({
                     <LedgerOptionDropdown<string>
                       label="Strategy"
                       value={liveStrategyScope === 'single' ? liveStrategyId : 'all'}
-                      options={[{ value: 'all', label: 'All strategies' }, ...liveStrategyOptions]}
+                      options={[...liveStrategyOptions, { value: 'all', label: 'All strategies' }]}
                       onChange={value => {
                         if (value === 'all') { setLiveStrategyScope('all'); return; }
                         setLiveStrategyScope('single');
@@ -7145,6 +7149,11 @@ function AutoTradePage({
                   <strong className={effectivePortfolioPnlCards.netPnl >= 0 ? 'good' : 'bad'}>{`${effectivePortfolioPnlCards.netPnl >= 0 ? '+' : ''}${effectivePortfolioPnlCards.netPnl.toFixed(2)}%`}</strong>
                   <small>Net portfolio result across open and closed trades</small>
                 </button>
+                <button type="button" className="trade-extreme-card">
+                  <span>Trades</span>
+                  <strong>{effectivePortfolioStats.winCount + effectivePortfolioStats.lossCount + effectivePortfolioStats.openCount}</strong>
+                  <small>All portfolio trades in this range</small>
+                </button>
               </div>
             </div>
             {livePortfolioLoading && autoMode === 'live' && <p className="empty">Loading live portfolio ledger...</p>}
@@ -7184,16 +7193,16 @@ function AutoTradePage({
                 </button>
               </div>
             </div>
-            <div className="public-strategy-grid">
-              {publicStrategies.length === 0 && <p className="empty">No public strategies yet.</p>}
-              {publicStrategies.map(strategy => {
-                const isActive = selected.has(strategy.id);
-                const metrics = adminStrategyMetrics.get(strategy.id);
-                return <button key={strategy.id} type="button" className={isActive ? 'public-strategy-card active' : 'public-strategy-card'} onClick={() => toggleAdminStrategy(strategy.id)}>
-                  <strong>{strategy.name}</strong>
-                  <small>{strategyMarketLabel(strategy)}</small>
-                  <small className={(metrics?.netPct ?? 0) >= 0 ? 'good' : 'bad'}>{`Net from 100 USDT: ${(metrics?.netPct ?? 0) >= 0 ? '+' : ''}${(metrics?.netPct ?? 0).toFixed(2)}%`}</small>
-                  <b>{isActive ? 'ON' : 'OFF'}</b>
+            <div className="public-strategy-grid strategy-catalog-grid">
+              {strategyCatalog.length === 0 && <p className="empty">No strategies yet.</p>}
+              {strategyCatalog.map(item => {
+                const isActive = item.enabled && selected.has(item.id);
+                const metrics = adminStrategyMetrics.get(item.id);
+                return <button key={item.id} type="button" disabled={!item.enabled} className={isActive ? 'public-strategy-card active' : item.enabled ? 'public-strategy-card' : 'public-strategy-card locked'} onClick={() => toggleAdminStrategy(item.id)}>
+                  <strong>{item.name}</strong>
+                  <small>Spot</small>
+                  <small className={item.enabled ? ((metrics?.netPct ?? 0) >= 0 ? 'good' : 'bad') : 'muted'}>{item.enabled ? `Net from 100 USDT: ${(metrics?.netPct ?? 0) >= 0 ? '+' : ''}${(metrics?.netPct ?? 0).toFixed(2)}%` : 'Backtest only'}</small>
+                  <b>{item.enabled ? (isActive ? 'ON' : 'OFF') : 'LOCKED'}</b>
                 </button>;
               })}
             </div>

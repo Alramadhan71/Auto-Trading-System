@@ -8474,7 +8474,14 @@ app.get('/api/chart', async (req, res) => {
     res.status(500).json({ ok: false, message: error instanceof Error ? error.message : 'chart fetch failed' });
   }
 });
-app.get('/api/strategies', (_req, res) => res.json({ strategies, selected: [...selectedStrategies], timeframes: [...selectedTimeframes], exitModes: [...selectedExitModes], marketScope: selectedMarketScope }));
+app.get('/api/strategies', (_req, res) => res.json({
+  strategies,
+  catalog: allStrategies.map(strategy => ({ id: strategy.id, name: strategy.name, enabled: strategies.some(item => item.id === strategy.id) })),
+  selected: [...selectedStrategies],
+  timeframes: [...selectedTimeframes],
+  exitModes: [...selectedExitModes],
+  marketScope: selectedMarketScope
+}));
 app.post('/api/strategies/select', requireAdmin, (req, res) => {
   selectedStrategies = new Set((req.body.strategyIds ?? []).filter((id: string) => strategies.some(s => s.id === id)));
   if (Array.isArray(req.body.timeframes)) {
