@@ -24737,3 +24737,12 @@ body,
 .live-rules-shell .live-rules-sheet-head strong, .live-rules-name, .live-rules-value { color: var(--brand-text, #e7edf6) !important; }
 .live-rules-name small, .live-rules-value small { color: var(--muted, #8a97aa) !important; }
 .live-rules-shell .live-rules-eyebrow { color: var(--muted, #8a97aa) !important; }
+
+/* ---- Auto-Trade Settings: wider controls, Demo-matching labels ---- */
+.live-rules-shell .live-rules-control { min-width: 0; }
+.live-rules-shell .live-rules-control .ledger-option-field { width: 100%; max-width: 460px; }
+.live-rules-shell .live-rules-control .ledger-dropdown-control { width: 100%; }
+.live-rules-shell .live-rules-control .ledger-dropdown-trigger { width: 100%; text-align: left; }
+.live-rules-shell .live-rules-control .ledger-option-field > span:first-child { color: #e7edf6 !important; }
+.live-rules-shell .live-rules-control .backtest-coins-field { width: 100%; max-width: 460px; }
+.live-rules-shell .live-rules-control .live-rule-input input:disabled { opacity: .55; }

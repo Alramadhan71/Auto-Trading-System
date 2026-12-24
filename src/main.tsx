@@ -1617,7 +1617,7 @@ function NotificationsPanel({
                 <span className={`toast-outcome ${n.level}`}>{n.level === 'win' ? 'WIN' : n.level === 'loss' ? 'LOSS' : 'NEW'}</span>
               </div>
             </div>
-            <span className="notification-compact-line">{side && <SideBadge side={side} />} <b className={n.level === 'loss' ? 'bad' : n.level === 'win' ? 'good' : ''}>{formatToastSummary(n)}</b></span>
+            <span className="notification-compact-line"><b className={n.level === 'loss' ? 'bad' : n.level === 'win' ? 'good' : ''}>{formatToastSummary(n)}</b></span>
           </div>
         </button>;
       })}
@@ -1634,8 +1634,7 @@ function formatToastTitle(notification: Notification) {
 const marketScopeButtonActive = (scope: StrategyMarketScope, button: Exclude<StrategyMarketScope, 'all'>) =>
   scope === 'all' || scope === button;
 
-const strategyMarketLabel = (strategy: Strategy) =>
-  strategy.marketScope === 'spot' ? 'Spot' : strategy.marketScope === 'futures' ? 'Futures' : 'Spot + Futures';
+const strategyMarketLabel = (_strategy: Strategy) => 'Spot';
 
 function formatToastSummary(notification: Notification) {
   const parts = parseNotificationMessage(notification.message);
@@ -2956,7 +2955,6 @@ function HomePage({
         </div>
         <div className="home-market-switch">
           <button type="button" className={marketMode === 'spot' ? 'active' : ''} onClick={() => setMarketMode('spot')}>Spot</button>
-          <button type="button" className={marketMode === 'futures' ? 'active' : ''} onClick={() => setMarketMode('futures')}>Futures</button>
         </div>
       </div>
       <div className="price-strip home-top-market-strip">
@@ -2977,11 +2975,10 @@ function HomePage({
         <input value={query} onChange={e => setQuery(e.target.value)} placeholder={searchPlaceholder} />
         <span>{isStocks
           ? `${monitoredCount.toLocaleString('en-US')} cloned market slots active in the US workspace`
-          : `${catalog.spot.length.toLocaleString('en-US')} spot and ${catalog.futures.length.toLocaleString('en-US')} futures symbols listed on Binance`}</span>
+          : `${catalog.spot.length.toLocaleString('en-US')} spot symbols listed on Binance`}</span>
       </div>
       {!isStocks && !isSaudiStocks && <div className="feed-status-row">
         <FeedStatusBadge label="Spot" at={feedAt.spot} />
-        <FeedStatusBadge label="Futures" at={feedAt.futures} />
       </div>}
       {searchResults.length > 0 && <section className="results home-results">
         {searchResults.map(item => <article key={`${item.market}:${item.symbol}`} onClick={() => openSymbolChart(item.symbol, item.market)} role="button" tabIndex={0} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') openSymbolChart(item.symbol, item.market); }}>
@@ -3056,16 +3053,6 @@ function HomePage({
           <small>CoinGecko global market share</small>
         </article>
         <article className="home-signal-card">
-          <span>Funding Rate</span>
-          <strong>{homeIntel?.executionIntel.fundingRate != null ? `${homeIntel.executionIntel.fundingRate.toFixed(4)}%` : '--'}</strong>
-          <small>{homeIntel?.executionIntel.nextFundingTime ? `Next ${entryTime(homeIntel.executionIntel.nextFundingTime)}` : 'Binance futures'}</small>
-        </article>
-        <article className="home-signal-card">
-          <span>Open Interest</span>
-          <strong>{homeIntel?.executionIntel.openInterestUsd != null ? `$${fmtCompactMoney(homeIntel.executionIntel.openInterestUsd)}` : '--'}</strong>
-          <small>{homeIntel?.executionIntel.openInterest != null ? `${fmtCompactMoney(homeIntel.executionIntel.openInterest)} BTC contracts` : 'Binance futures'}</small>
-        </article>
-        <article className="home-signal-card">
           <span>Volume Surge</span>
           <strong>{homeIntel?.executionIntel.volumeSurgeRatio != null ? `${homeIntel.executionIntel.volumeSurgeRatio.toFixed(2)}x` : '--'}</strong>
           <small>{homeIntel?.executionIntel.volumeSurgeLabel ?? 'BTC 1h volume regime'}</small>
@@ -3092,16 +3079,11 @@ function HomePage({
         <div className="home-leader-head-tools">
           <div className="home-market-switch">
             <button type="button" className={leaderMarketMode === 'spot' ? 'active' : ''} onClick={() => setLeaderMarketMode('spot')}>Spot</button>
-            <button type="button" className={leaderMarketMode === 'futures' ? 'active' : ''} onClick={() => setLeaderMarketMode('futures')}>Futures</button>
           </div>
           <div className="home-leader-source-links">
           <a className="home-news-badge" href="https://developers.binance.com/docs/binance-spot-api-docs/web-socket-streams#all-market-tickers-stream" target="_blank" rel="noopener noreferrer">
             <Activity size={16} />
             <span>Spot source</span>
-          </a>
-          <a className="home-news-badge" href="https://developers.binance.com/docs/derivatives/usds-margined-futures/websocket-market-streams/All-Market-Tickers-Streams" target="_blank" rel="noopener noreferrer">
-            <Activity size={16} />
-            <span>Futures source</span>
           </a>
         </div>
         </div>
@@ -4307,12 +4289,19 @@ function AutoTradePage({
   });
   const [allocationMethod, setAllocationMethod] = useState<'equal' | 'risk'>('equal');
   const [maxStrategyExposure, setMaxStrategyExposure] = useState(() => readAutoTradeSetting('autoTrade.maxStrategyExposure', '40'));
-  const [liveStrategyScope, setLiveStrategyScope] = useState<'all' | 'single'>('all');
-  const [liveStrategyId, setLiveStrategyId] = useState('');
+  const [liveStrategyScope, setLiveStrategyScope] = useState<'all' | 'single'>('single');
+  const [liveStrategyId, setLiveStrategyId] = useState('scalp-breakout-20');
   const [liveCoinScope, setLiveCoinScope] = useState<'all' | 'single'>('all');
   const [liveCoin, setLiveCoin] = useState('BTCUSDT');
+  const [liveUniverse, setLiveUniverse] = useState<string[]>([]);
   const liveStrategyOptions = useMemo(() => strategies.map(strategy => ({ value: strategy.id, label: strategy.name })), [strategies]);
   const liveCoinOptions = useMemo(() => [...tickers.keys()].filter(symbol => symbol.endsWith('USDT')).sort(), [tickers]);
+  useEffect(() => {
+    if (portalView !== 'admin' && portalView !== 'user') return;
+    api<{ universe: string[] }>('/api/backtest/strategies')
+      .then(response => setLiveUniverse(response.universe ?? []))
+      .catch(() => setLiveUniverse([]));
+  }, [portalView]);
   const [allowedDirection, setAllowedDirection] = useState<'both' | 'long-only' | 'short-only'>(() => {
     const saved = readAutoTradeSetting('autoTrade.allowedDirection', 'both');
     return saved === 'long-only' || saved === 'short-only' ? saved : 'both';
@@ -6935,7 +6924,9 @@ function AutoTradePage({
                       options={[{ value: 'single', label: 'One coin' }, { value: 'all', label: 'All coins' }]}
                       onChange={setLiveCoinScope}
                     />
-                    {liveCoinScope === 'single' && <BacktestSymbolPicker value={liveCoin} options={liveCoinOptions} onChange={setLiveCoin} />}
+                    {liveCoinScope === 'single'
+                      ? <BacktestSymbolPicker value={liveCoin} options={liveCoinOptions} onChange={setLiveCoin} />
+                      : <div className="backtest-coins-field"><span className="backtest-select-label">Coins in this run</span><BacktestCoinsPicker coins={liveUniverse} /></div>}
                   </div>
                   <div className="live-rules-value">{liveCoinScope === 'single' ? liveCoin : 'All coins'}</div>
                 </div>
@@ -6950,20 +6941,22 @@ function AutoTradePage({
                       <button type="button" className={openTradeLimitUnlimited ? 'active' : ''} onClick={() => setMaxTrades('999')}>Unlimited</button>
                       <button type="button" className={!openTradeLimitUnlimited ? 'active' : ''} onClick={() => setMaxTrades(customOpenTradeLimit || '6')}>Custom</button>
                     </div>
-                    {!openTradeLimitUnlimited && <label className="selection-inline-input live-rule-input">
+                    <label className="selection-inline-input live-rule-input">
                       <span>Max positions</span>
                       <input
                         type="number"
                         min="1"
                         step="1"
-                        value={customOpenTradeLimit}
+                        disabled={openTradeLimitUnlimited}
+                        value={openTradeLimitUnlimited ? '' : customOpenTradeLimit}
+                        placeholder={openTradeLimitUnlimited ? 'No limit' : '6'}
                         onChange={event => {
                           const next = event.target.value.replace(/[^\d]/g, '');
                           setCustomOpenTradeLimit(next);
                           setMaxTrades(next || '6');
                         }}
                       />
-                    </label>}
+                    </label>
                   </div>
                   <div className="live-rules-value">{openTradeLimitUnlimited ? 'Unlimited' : Math.max(1, Number(customOpenTradeLimit) || 6)}</div>
                 </div>
@@ -6985,22 +6978,24 @@ function AutoTradePage({
                       <button type="button" className={!dailyLossUsesCustom ? 'active' : ''} onClick={() => setDailyLoss('3')}>3%</button>
                       <button type="button" className={dailyLossUsesCustom ? 'active' : ''} onClick={() => setDailyLoss(customDailyLossLimit || '5')}>Custom</button>
                     </div>
-                    {dailyLossUsesCustom && <label className="selection-inline-input live-rule-input">
-                      <span>Custom loss limit %</span>
+                    <label className="selection-inline-input live-rule-input">
+                      <span>Loss limit %</span>
                       <input
                         type="number"
                         min="0"
                         step="0.1"
-                        value={customDailyLossLimit}
+                        disabled={!dailyLossUsesCustom}
+                        value={dailyLossUsesCustom ? customDailyLossLimit : '3'}
+                        placeholder={dailyLossUsesCustom ? '5' : '3'}
                         onChange={event => {
                           const next = event.target.value.replace(/[^\d.]/g, '');
                           setCustomDailyLossLimit(next);
                           setDailyLoss(next);
                         }}
                       />
-                    </label>}
+                    </label>
                   </div>
-                  <div className="live-rules-value">{dailyLossUsesCustom ? `${customDailyLossLimit || 0}%` : '3%'}</div>
+                  <div className="live-rules-value">{dailyLossUsesCustom ? (customDailyLossLimit ? `${customDailyLossLimit}%` : 'Not set') : '3%'}</div>
                 </div>
               </div>
             </div>
@@ -7275,7 +7270,7 @@ function AutoTradePage({
           </form>}
           <div className="binance-admin-actions">
             <small className="binance-connect-note">
-              <b>Tip:</b> Enable Reading and Spot &amp; Margin Trading. Enable Futures only if needed. Keep Withdrawals disabled. Create keys from <a href="https://www.binance.com/en/my/settings/api-management" target="_blank" rel="noopener noreferrer">Binance API Management</a>. <b>Verified:</b> keys checked with Binance and ready. <b>Save Only:</b> keys saved but not verified yet.
+              <b>Tip:</b> Enable Reading and Spot &amp; Margin Trading. Keep Withdrawals disabled. Create keys from <a href="https://www.binance.com/en/my/settings/api-management" target="_blank" rel="noopener noreferrer">Binance API Management</a>. <b>Verified:</b> keys checked with Binance and ready. <b>Save Only:</b> keys saved but not verified yet.
             </small>
             {!binanceEditorOpen && <button type="button" onClick={openBinanceEditor}>{binanceConnection.saved ? 'Replace Keys' : 'Connect Binance'}</button>}
             {binanceConnection.saved && !binanceEditorOpen && <button type="button" className="ghost" onClick={disconnectBinanceConnection}>Disconnect</button>}
