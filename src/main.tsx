@@ -3855,7 +3855,7 @@ function BacktestTradesDetail({ selector, trades, total, loading, error, stepMs,
   </th>;
   return <div className="backtest-trades">
     <div className="backtest-trades-head">
-      {selector}
+      <div className="backtest-trades-selector">{selector}</div>
       <button type="button" className="backtest-btn secondary" onClick={() => onExport(sorted)} disabled={!trades.length}>Export CSV</button>
     </div>
     {loading && <p className="backtest-note">Loading trades...</p>}
@@ -3865,7 +3865,7 @@ function BacktestTradesDetail({ selector, trades, total, loading, error, stepMs,
       <div className="backtest-trades-scroll">
         <table className="backtest-table backtest-trades-table">
           <thead><tr>
-            <th>#</th><th>Coin</th>{header('entryTime', 'Entry time')}<th>Exit time</th><th>Entry</th><th>Exit</th><th>Exit reason</th>{header('bars', 'Duration')}{header('netPct', 'Net %')}{header('capital', 'Capital (USDT)')}<th>Chart</th>
+            <th>#</th><th>Coin</th>{header('entryTime', 'Entry time')}<th>Exit time</th><th>Entry</th><th>Exit</th><th>Exit reason</th>{header('bars', 'Duration')}{header('netPct', 'Net %')}{header('capital', 'Capital (USDT)')}<th className="backtest-center">Chart</th>
           </tr></thead>
           <tbody>{current.map((trade, index) => <tr key={`${trade.symbol}-${trade.entryTime}-${index}`}>
             <td>{page * PAGE_SIZE + index + 1}</td>
@@ -3878,7 +3878,7 @@ function BacktestTradesDetail({ selector, trades, total, loading, error, stepMs,
             <td>{backtestDuration(trade.bars * stepMs)}</td>
             <td className={trade.netPct >= 0 ? 'good' : 'bad'}>{backtestPct(trade.netPct)}</td>
             <td>{trade.capital.toFixed(2)}</td>
-            <td><button type="button" className="backtest-chart-btn" onClick={() => onChart(trade)}>Chart</button></td>
+            <td className="backtest-center"><button type="button" className="backtest-chart-btn" onClick={() => onChart(trade)}>Chart</button></td>
           </tr>)}</tbody>
         </table>
       </div>
