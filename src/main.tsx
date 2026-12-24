@@ -766,11 +766,12 @@ const simulationNavItems: { id: SimulationViewId; name: string }[] = [
 // Demo profiles are spot only and start with 1000 USDT of virtual capital that moves with every closed trade.
 // Each profile has its own settings. An empty list means "all", so a new strategy is picked up automatically.
 const DEMO_CAPITAL_USDT = 1000;
-const DEMO_SETTINGS_KEY = 'demoProfileSettings.v2';
+const DEMO_SETTINGS_KEY = 'demoProfileSettings.v3';
 const DEMO_TIMEFRAMES: Timeframe[] = ['1m', '5m', '10m', '15m', '1h', '2h', '4h', '1d'];
-type DemoProfileSettings = { scope: 'single' | 'all'; coins: string[]; timeframes: Timeframe[]; strategyIds: string[] };
+type DemoProfileRun = { from: number; to?: number };
+type DemoProfileSettings = { scope: 'single' | 'all'; coins: string[]; timeframes: Timeframe[]; strategyIds: string[]; runs: DemoProfileRun[] };
 type DemoSettingsMap = Partial<Record<SimulationExperimentId, DemoProfileSettings>>;
-const defaultDemoProfileSettings: DemoProfileSettings = { scope: 'single', coins: ['BTCUSDT'], timeframes: [], strategyIds: [] };
+const defaultDemoProfileSettings: DemoProfileSettings = { scope: 'single', coins: ['BTCUSDT'], timeframes: ['1m'], strategyIds: ['scalp-breakout-20'], runs: [] };
 function loadDemoSettings(): DemoSettingsMap {
   try {
     return JSON.parse(localStorage.getItem(DEMO_SETTINGS_KEY) ?? '{}') as DemoSettingsMap;
@@ -779,7 +780,7 @@ function loadDemoSettings(): DemoSettingsMap {
   }
 }
 function demoSettingsFor(map: DemoSettingsMap | undefined, id: SimulationExperimentId): DemoProfileSettings {
-  return map?.[id] ?? defaultDemoProfileSettings;
+  return { ...defaultDemoProfileSettings, ...(map?.[id] ?? {}) };
 }
 
 // Only the profile's own settings decide which signals it shows. Signals from other markets are never part of a demo.
@@ -789,7 +790,8 @@ function simulationExperimentSignalMatches(signal: Signal, settings?: DemoProfil
   if (settings.scope === 'single' && settings.coins[0] && signal.symbol !== settings.coins[0]) return false;
   if (settings.timeframes.length > 0 && !settings.timeframes.includes(signal.timeframe)) return false;
   if (settings.strategyIds.length > 0 && !settings.strategyIds.includes(signal.strategyId)) return false;
-  return true;
+  // A profile records trades only inside its run windows; no run means no trades.
+  return settings.runs.some(run => signal.openedAt >= run.from && (run.to === undefined || signal.openedAt <= run.to));
 }
 
 const formatExitModeLabel = (mode: ExitMode) =>
@@ -4340,7 +4342,7 @@ function AutoTradePage({
   const lastAutoSavedRulesKeyRef = useRef('');
   const [hideSmallBinanceAssets, setHideSmallBinanceAssets] = useState(() => readAutoTradeSetting('autoTrade.hideSmallBinanceAssets', 'true') !== 'false');
   const [focusedPortfolioTradeId, setFocusedPortfolioTradeId] = useState<number | null>(null);
-  const [portfolioTradesRange, setPortfolioTradesRange] = useState<PerformanceRange>('24h');
+  const [portfolioTradesRange, setPortfolioTradesRange] = useState<PerformanceRange>('all');
   const [portfolioTradesCustomFrom, setPortfolioTradesCustomFrom] = useState(() => toDateInput(Date.now() - 29 * 24 * 60 * 60 * 1000));
   const [portfolioTradesCustomTo, setPortfolioTradesCustomTo] = useState(() => toDateInput(Date.now()));
   const acceptedPortfolioSectionRef = useRef<HTMLDivElement | null>(null);
@@ -7161,23 +7163,18 @@ function AutoTradePage({
             <div className="trade-extremes">
               <div className="trade-extremes-row trade-extremes-row-top">
                 <button type="button" className="trade-extreme-card">
-                  <span>Starting Balance</span>
-                  <strong>{`$${fmt(effectiveStartingCapital || 0)}`}</strong>
-                  <small>{autoMode === 'shadow' ? 'Saved starting capital for this shadow profile' : 'Base live capital allocated to this workspace'}</small>
-                </button>
-                <button type="button" className="trade-extreme-card">
                   <span>{autoMode === 'shadow' ? 'Current Shadow Capital' : 'Current Live Capital'}</span>
                   <strong className={effectiveCurrentCapital >= effectiveStartingCapital ? 'good' : 'bad'}>{`$${fmt(effectiveCurrentCapital || 0)}`}</strong>
                   <small>{`${activePortfolioChangePct >= 0 ? '+' : ''}${activePortfolioChangePct.toFixed(2)}% total`}</small>
                 </button>
                 <button type="button" className="trade-extreme-card">
                   <span>Best Trade</span>
-                  <strong className="good">{effectivePortfolioBestTrade ? effectivePortfolioBestTrade.pnlLabel : 'N/A'}</strong>
+                  <strong className="good">{effectivePortfolioBestTrade ? `${effectivePortfolioBestTrade.pnl >= 0 ? '+' : ''}${effectivePortfolioBestTrade.pnl.toFixed(2)}%` : 'N/A'}</strong>
                   <small>{effectivePortfolioBestTrade ? `${effectivePortfolioBestTrade.symbol} | ${effectivePortfolioBestTrade.strategyName}` : 'No portfolio trades yet'}</small>
                 </button>
                 <button type="button" className="trade-extreme-card">
                   <span>Worst Trade</span>
-                  <strong className="bad">{effectivePortfolioWorstTrade ? effectivePortfolioWorstTrade.pnlLabel : 'N/A'}</strong>
+                  <strong className="bad">{effectivePortfolioWorstTrade ? `${effectivePortfolioWorstTrade.pnl >= 0 ? '+' : ''}${effectivePortfolioWorstTrade.pnl.toFixed(2)}%` : 'N/A'}</strong>
                   <small>{effectivePortfolioWorstTrade ? `${effectivePortfolioWorstTrade.symbol} | ${effectivePortfolioWorstTrade.strategyName}` : 'No portfolio trades yet'}</small>
                 </button>
                 <button type="button" className="trade-extreme-card">
@@ -7770,7 +7767,6 @@ function DashboardPage({
             <h1>{`Ready for today, ${activeName}`}</h1>
           </div>
         </div>
-        <ScanProgressCard dashboard={dashboard} />
         {dashboardWorkspaceTab === 'options' && <SimulationProfiles stats={stats} signals={signals} dashboard={dashboard} selected={selected} />}
         {dashboardWorkspaceTab === 'routing' && <SignalRoutingPreview signals={signals} stats={stats} />}
         {dashboardWorkspaceTab === 'compare' && <SimulationCompare signals={signals} stats={stats} tickers={tickers} futuresTickers={futuresTickers} demoSettings={demoSettings} />}
@@ -7794,28 +7790,6 @@ function DashboardPage({
         />}
       </main>
     </div>
-  </section>;
-}
-
-function ScanProgressCard({ dashboard }: { dashboard: DashboardPayload }) {
-  const scanProgress = dashboard.scanProgress ?? defaultScanProgress;
-  const scanPercent = Math.max(0, Math.min(100, scanProgress.percent ?? 0));
-  const scanStatusLabel = scanProgress.running
-    ? `${scanProgress.currentMarket ? scanProgress.currentMarket.toUpperCase() : 'SCAN'} ${scanProgress.currentTimeframe ?? ''}`.trim()
-    : scanProgress.completedAt ? 'Cycle Complete' : 'Waiting';
-  const scanDetail = scanProgress.running
-    ? `${scanProgress.completed.toLocaleString('en-US')} / ${scanProgress.total.toLocaleString('en-US')} checks`
-    : `${scanProgress.generated.toLocaleString('en-US')} generated last cycle`;
-  return <section className="dashboard-scan-top">
-    <article className="scan-progress-card">
-      <div className="scan-progress-head">
-        <Activity size={18} />
-        <span>Scanner</span>
-      </div>
-      <strong>{`${scanPercent}%`}</strong>
-      <div className="scan-progress-track"><i style={{ width: `${scanPercent}%` }} /></div>
-      <small>{`${scanStatusLabel} | ${scanDetail}`}</small>
-    </article>
   </section>;
 }
 
@@ -7909,16 +7883,30 @@ function SimulationCompare({ signals, stats, tickers, futuresTickers, demoSettin
   return <section className="simulation-compare-panel">
     <div className="section-title compact dashboard-section-title"><h2>Overview</h2></div>
     <div className="simulation-compare-grid">
-      {experimentSummaries.map(({ experiment, rows, pnl }) => <article key={experiment.id} className="trade-extreme-card simulation-compare-card">
-        <span>{experiment.name}</span>
-        <small>Net PnL</small>
-        <strong className={`simulation-net-pnl ${pnl.netPnl >= 0 ? 'good' : 'bad'}`}>{formatSignedPct(pnl.netPnl)}</strong>
-        <div>
-          <b>Open PnL</b><span className={pnl.openPnl >= 0 ? 'good' : 'bad'}>{formatSignedPct(pnl.openPnl)}</span>
-          <b>Closed PnL</b><span className={pnl.closedPnl >= 0 ? 'good' : 'bad'}>{formatSignedPct(pnl.closedPnl)}</span>
-          <b>Wins / Losses</b><span><i className="good">{rows.filter(row => row.status === 'WIN').length}</i> / <i className="bad">{rows.filter(row => row.status === 'LOSS').length}</i></span>
-        </div>
-      </article>)}
+      {experimentSummaries.map(({ experiment, rows, pnl }) => {
+        const cfg = demoSettingsFor(demoSettings, experiment.id);
+        const running = cfg.runs.length > 0 && cfg.runs[cfg.runs.length - 1].to === undefined;
+        const coinLabel = cfg.scope === 'all' ? 'All coins' : (cfg.coins[0] ?? 'BTCUSDT');
+        const timeframeLabel = cfg.timeframes.length ? cfg.timeframes.join(', ') : 'No timeframe';
+        const strategyLabel = cfg.strategyIds.length ? `${cfg.strategyIds.length} strategy` : 'No strategy';
+        return <article key={experiment.id} className={`simulation-compare-card ${running ? 'is-running' : ''}`}>
+          <header className="sim-card-head">
+            <strong>{experiment.name}</strong>
+            <em className={running ? 'live' : ''}>{running ? 'Running' : 'Stopped'}</em>
+          </header>
+          <div className="sim-card-net">
+            <small>Net PnL</small>
+            <strong className={pnl.netPnl >= 0 ? 'good' : 'bad'}>{formatSignedPct(pnl.netPnl)}</strong>
+          </div>
+          <dl className="sim-card-stats">
+            <div><dt>Open PnL</dt><dd className={pnl.openPnl >= 0 ? 'good' : 'bad'}>{formatSignedPct(pnl.openPnl)}</dd></div>
+            <div><dt>Closed PnL</dt><dd className={pnl.closedPnl >= 0 ? 'good' : 'bad'}>{formatSignedPct(pnl.closedPnl)}</dd></div>
+            <div><dt>Trades</dt><dd>{rows.length}</dd></div>
+            <div><dt>Wins / Losses</dt><dd><i className="good">{rows.filter(row => row.status === 'WIN').length}</i> / <i className="bad">{rows.filter(row => row.status === 'LOSS').length}</i></dd></div>
+          </dl>
+          <footer className="sim-card-foot">{`${coinLabel} · ${timeframeLabel} · ${strategyLabel}`}</footer>
+        </article>;
+      })}
     </div>
   </section>;
 }
@@ -8572,50 +8560,80 @@ function signalRowsToTradeViews(rows: SignalTradeRow[]): BacktestTradeView[] {
   });
 }
 
-// One demo profile: its settings, total demo capital, summary cards and a trade table laid out like the backtest.
-function DemoProfileView({ name, rows, settings, onSettingsChange, stats, tickers }: { name: string; rows: SignalTradeRow[]; settings: DemoProfileSettings; onSettingsChange: (patch: Partial<DemoProfileSettings>) => void; stats: Stat[]; tickers: Map<string, Ticker> }) {
+// One demo profile: run control, settings in backtest order, summary cards and the backtest-style trade table.
+function DemoProfileView({ name, rows, settings, onSettingsChange, stats }: { name: string; rows: SignalTradeRow[]; settings: DemoProfileSettings; onSettingsChange: (patch: Partial<DemoProfileSettings>) => void; stats: Stat[] }) {
   const [chart, setChart] = useState<{ trades: BacktestTradeView[]; focus: BacktestTradeView | null; timeframe: BacktestTimeframe } | null>(null);
-  const coinOptions = useMemo(() => [...tickers.keys()].filter(symbol => symbol.endsWith('USDT')).sort(), [tickers]);
-  const timeframeSelection = settings.timeframes.length ? settings.timeframes : DEMO_TIMEFRAMES;
-  const strategySelection = settings.strategyIds.length ? settings.strategyIds : stats.map(item => item.strategyId);
+  const [universe, setUniverse] = useState<string[]>([]);
+  useEffect(() => {
+    api<{ universe: string[] }>('/api/backtest/strategies')
+      .then(data => setUniverse(data.universe ?? []))
+      .catch(() => setUniverse([]));
+  }, []);
+  const running = settings.runs.length > 0 && settings.runs[settings.runs.length - 1].to === undefined;
+  const toggleRun = () => {
+    if (running) {
+      onSettingsChange({ runs: settings.runs.map((run, index, all) => index === all.length - 1 ? { ...run, to: Date.now() } : run) });
+    } else {
+      onSettingsChange({ runs: [...settings.runs, { from: Date.now() }] });
+    }
+  };
   const views = useMemo(() => signalRowsToTradeViews(rows), [rows]);
   const closedRows = rows.filter(row => row.status !== 'OPEN');
-  const finalFactor = closedRows.reduce((factor, row) => factor * (1 + row.pnl / 100), 1);
-  const capital = DEMO_CAPITAL_USDT * finalFactor;
-  const gain = capital - DEMO_CAPITAL_USDT;
+  const openRows = rows.filter(row => row.status === 'OPEN');
+  const closedFactor = closedRows.reduce((factor, row) => factor * (1 + row.pnl / 100), 1);
+  const closedPct = (closedFactor - 1) * 100;
+  const openPct = openRows.reduce((sum, row) => sum + row.pnl, 0);
+  const netPct = closedPct + openPct;
+  const capital = DEMO_CAPITAL_USDT * closedFactor;
   const wins = closedRows.filter(row => row.pnl >= 0).length;
   const best = rows.reduce<SignalTradeRow | null>((top, row) => !top || row.pnl > top.pnl ? row : top, null);
   const worst = rows.reduce<SignalTradeRow | null>((low, row) => !low || row.pnl < low.pnl ? row : low, null);
   const uniqueTimeframes = [...new Set(views.map(view => view.timeframe))];
   const sharedTimeframe = uniqueTimeframes.length === 1 ? uniqueTimeframes[0] as BacktestTimeframe : null;
+  const pctToUsd = (pct: number) => DEMO_CAPITAL_USDT * pct / 100;
+  const signedPct = (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`;
+  const signedUsd = (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(2)} USDT`;
+  const coinOptions = universe.length ? universe : [...new Set(rows.map(row => row.symbol))].sort();
+  const lastRun = settings.runs[settings.runs.length - 1];
   return <section className="demo-profile">
-    <div className="section-title compact dashboard-section-title"><h2>{name}</h2></div>
+    <div className="demo-profile-head">
+      <div>
+        <span className="demo-profile-kicker">Demo profile</span>
+        <h2>{name}</h2>
+      </div>
+      <div className="demo-run-control">
+        <span className={`demo-run-status ${running ? 'live' : ''}`}>{running ? `Running since ${backtestDate(lastRun.from)}` : 'Stopped'}</span>
+        <button type="button" className={`demo-run-button ${running ? 'stop' : ''}`} onClick={toggleRun}>{running ? 'Stop demo' : 'Run demo'}</button>
+      </div>
+    </div>
     <section className="demo-settings-panel">
       <div className="demo-settings-head">
         <div>
           <span>Total Demo Capital</span>
           <strong>{`${capital.toFixed(2)} USDT`}</strong>
-          <small className={gain >= 0 ? 'good' : 'bad'}>{`${gain >= 0 ? '+' : ''}${gain.toFixed(2)} USDT · ${backtestPct(gain / DEMO_CAPITAL_USDT * 100)}`}</small>
+          <small className={netPct >= 0 ? 'good' : 'bad'}>{`${signedUsd(pctToUsd(netPct))} · ${signedPct(netPct)}`}</small>
         </div>
-        <small className="demo-settings-note">{`Starts at ${DEMO_CAPITAL_USDT.toLocaleString('en-US')} USDT · moves with every closed trade`}</small>
+        <small className="demo-settings-note">{`Starts at ${DEMO_CAPITAL_USDT.toLocaleString('en-US')} USDT · trades are recorded only while the demo is running`}</small>
       </div>
       <div className="backtest-form">
         <LedgerOptionDropdown<'single' | 'all'> label="Coins" value={settings.scope} options={[{ value: 'single', label: 'One coin' }, { value: 'all', label: 'All coins' }]} onChange={scope => onSettingsChange({ scope })} />
         {settings.scope === 'single'
           ? <BacktestSymbolPicker value={settings.coins[0] ?? 'BTCUSDT'} options={coinOptions} onChange={symbol => onSettingsChange({ coins: [symbol] })} />
-          : <label><span className="backtest-select-label">Coin filter</span><input readOnly value="Every coin the scanner trades" /></label>}
-        <BacktestMultiSelect<Timeframe> label="Timeframes" options={DEMO_TIMEFRAMES.map(item => ({ value: item, label: item }))} selected={timeframeSelection} onChange={timeframes => onSettingsChange({ timeframes })} allLabel="All timeframes" />
-        <BacktestMultiSelect<string> label="Strategies" options={stats.map(item => ({ value: item.strategyId, label: item.name }))} selected={strategySelection} onChange={strategyIds => onSettingsChange({ strategyIds })} allLabel="All strategies" />
+          : <BacktestCoinsPicker coins={coinOptions} />}
+        <BacktestMultiSelect<Timeframe> label="Timeframes" options={DEMO_TIMEFRAMES.map(item => ({ value: item, label: item }))} selected={settings.timeframes} onChange={timeframes => onSettingsChange({ timeframes })} allLabel="All timeframes" />
+        <BacktestMultiSelect<string> label="Strategies" options={stats.map(item => ({ value: item.strategyId, label: item.name }))} selected={settings.strategyIds} onChange={strategyIds => onSettingsChange({ strategyIds })} allLabel="All strategies" />
       </div>
     </section>
     <div className="backtest-result">
-      <div className="backtest-cards">
+      <div className="backtest-cards demo-cards">
         <article><span>Trades</span><strong>{rows.length}</strong></article>
         <article><span>Wins / Losses</span><strong><b className="good">{wins}</b> / <b className="bad">{closedRows.length - wins}</b></strong></article>
-        <article><span>Open trades</span><strong>{rows.length - closedRows.length}</strong></article>
+        <article><span>Open trades</span><strong>{openRows.length}</strong></article>
+        <article><span>Open PnL</span><strong className={openPct >= 0 ? 'good' : 'bad'}>{`${signedPct(openPct)} · ${signedUsd(pctToUsd(openPct))}`}</strong></article>
+        <article><span>Closed PnL</span><strong className={closedPct >= 0 ? 'good' : 'bad'}>{`${signedPct(closedPct)} · ${signedUsd(pctToUsd(closedPct))}`}</strong></article>
+        <article><span>Net PnL</span><strong className={netPct >= 0 ? 'good' : 'bad'}>{`${signedPct(netPct)} · ${signedUsd(pctToUsd(netPct))}`}</strong></article>
         <article><span>Best trade</span><strong className="good">{best ? `${best.symbol} ${backtestPct(best.pnl)}` : '-'}</strong></article>
         <article><span>Worst trade</span><strong className="bad">{worst ? `${worst.symbol} ${backtestPct(worst.pnl)}` : '-'}</strong></article>
-        <article><span>{`Net result (from ${DEMO_CAPITAL_USDT} USDT)`}</span><strong className={gain >= 0 ? 'good' : 'bad'}>{`${gain >= 0 ? '+' : ''}${gain.toFixed(2)} USDT · ${backtestPct(gain / DEMO_CAPITAL_USDT * 100)}`}</strong></article>
       </div>
     </div>
     <BacktestTradesDetail
@@ -8698,7 +8716,7 @@ function PerformanceChart({
   const [ledgerNumberInputs, setLedgerNumberInputs] = useState<Partial<Record<LedgerNumberField, string>>>({});
   const [ledgerSimulationSaving, setLedgerSimulationSaving] = useState(false);
   const [chartTrade, setChartTrade] = useState<TradeChartTrade | null>(null);
-  const [ledgerRange, setLedgerRange] = useState<PerformanceRange>('24h');
+  const [ledgerRange, setLedgerRange] = useState<PerformanceRange>('all');
   const [ledgerCustomFrom, setLedgerCustomFrom] = useState(() => toDateInput(Date.now() - 7 * 24 * 60 * 60 * 1000));
   const [ledgerCustomTo, setLedgerCustomTo] = useState(() => toDateInput(Date.now()));
   const [focusedTradeId, setFocusedTradeId] = useState<number | null>(null);
@@ -9026,7 +9044,7 @@ function PerformanceChart({
     return () => window.clearTimeout(timer);
   }, [ledgerSimulationDraft, ledgerSimulationSettings]);
   if (dashboardView === 'ledger' && activeDemoSettings && simulationLedgerId !== 'all-strategies') {
-    return <DemoProfileView name={simulationExperiments.find(item => item.id === simulationLedgerId)?.name ?? 'Demo Trading'} rows={acceptedBaseRows} settings={activeDemoSettings} onSettingsChange={updateDemoSettings} stats={stats} tickers={tickers} />;
+    return <DemoProfileView name={simulationExperiments.find(item => item.id === simulationLedgerId)?.name ?? 'Demo Trading'} rows={acceptedBaseRows} settings={activeDemoSettings} onSettingsChange={updateDemoSettings} stats={stats} />;
   }
   return <section className="panel performance-command" id="performance-command" ref={performanceCommandRef}>
     {showPerformance && <div className="section-title dashboard-section-title performance-command-head">
@@ -9906,7 +9924,7 @@ function TelegramSnapshotPage({ id }: { id: string }) {
     const { spec, candles } = data;
     const up = '#00d18f';
     const down = '#ff365c';
-    const gold = '#f8e7b0';
+    const gold = '#b8c0cc';
     const chart = createChart(container, {
       width: container.clientWidth,
       height: container.clientHeight,
@@ -9952,7 +9970,7 @@ function TelegramSnapshotPage({ id }: { id: string }) {
     };
   }, [data]);
   const statusText = data ? (data.spec.status === 'WIN' ? 'TAKE PROFIT' : data.spec.status === 'LOSS' ? 'STOP LOSS' : 'ENTRY') : '';
-  const statusColor = data?.spec.status === 'WIN' ? '#00d18f' : data?.spec.status === 'LOSS' ? '#ff365c' : '#f8e7b0';
+  const statusColor = data?.spec.status === 'WIN' ? '#00d18f' : data?.spec.status === 'LOSS' ? '#ff365c' : '#b8c0cc';
   return <div id="telegram-snapshot" data-ready={ready ? 'true' : 'false'} style={{ width: 1280, height: 720, boxSizing: 'border-box', padding: '26px 40px', display: 'flex', flexDirection: 'column', gap: 14, background: 'linear-gradient(135deg, #0b1220, #111827)', color: '#ffffff', fontFamily: "'Segoe UI', 'Noto Sans', Arial, sans-serif" }}>
     {error && <p style={{ color: '#ff8d8d', fontSize: 20 }}>{error}</p>}
     {data && <>
