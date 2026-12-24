@@ -24746,3 +24746,14 @@ body,
 .live-rules-shell .live-rules-control .ledger-option-field > span:first-child { color: #e7edf6 !important; }
 .live-rules-shell .live-rules-control .backtest-coins-field { width: 100%; max-width: 460px; }
 .live-rules-shell .live-rules-control .live-rule-input input:disabled { opacity: .55; }
+
+/* ---- Spot console: surfaces matched to Demo (near-black tiles, neutral borders) ---- */
+.portfolio-card.workspace-summary-panel,
+.portfolio-card.live-rules-shell,
+.portfolio-card.portfolio-ledger-section { border-color: rgba(169, 187, 207, 0.16) !important; }
+.portfolio-card.workspace-summary-panel .trade-extreme-card,
+.portfolio-card.portfolio-ledger-section .trade-extreme-card,
+.public-strategy-card.active { background: #02060b !important; border-color: rgba(169, 187, 207, 0.16) !important; }
+.portfolio-card.workspace-summary-panel,
+.portfolio-card.live-rules-shell,
+.portfolio-card.portfolio-ledger-section { background: transparent !important; }
