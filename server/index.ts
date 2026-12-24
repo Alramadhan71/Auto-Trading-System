@@ -5599,13 +5599,13 @@ wss.on('connection', (client, req) => {
   }
 });
 
-async function notify(title: string, message: string, level: 'info' | 'win' | 'loss' = 'info') {
+async function notify(title: string, message: string, level: 'info' | 'win' | 'loss' = 'info', chart?: TelegramChartSpec) {
   const item = { id: Date.now(), time: Date.now(), title, message, level };
   notifications.unshift(item);
   notifications.splice(100);
   saveState();
   broadcast('notification', item);
-  const publicDelivery = await sendPublicTelegramNotification(title, message, level);
+  const publicDelivery = await sendPublicTelegramNotification(title, message, level, chart);
   if (!publicDelivery.ok && telegramRuntimeSettings.publicChannelEnabled) {
     console.error('[telegram] public notification failed:', publicDelivery.message);
   }
@@ -6864,7 +6864,178 @@ async function generateTelegramCard(card: TelegramCardData, level: 'info' | 'win
   */
 }
 
-async function sendTelegramNotificationViaBot(botToken: string | undefined, targetChatId: string | undefined, title: string, message: string, level: 'info' | 'win' | 'loss', audience: 'public' | 'private' = 'public'): Promise<TelegramDeliveryResult> {
+// Telegram chart image: candles around the trade with entry, TP, SL and the exit marked.
+type TelegramChartSpec = {
+  tradeId: string;
+  symbol: string;
+  market: TradingVenue;
+  timeframe: Timeframe;
+  side: Side;
+  entry: number;
+  takeProfit: number;
+  stopLoss: number;
+  openedAt: number;
+  closedAt?: number;
+  closePrice?: number;
+  status: 'ENTRY' | 'WIN' | 'LOSS';
+  durationText: string;
+  pnlText: string;
+};
+
+function buildSignalChartSpec(signal: TradeSignal, status: 'ENTRY' | 'WIN' | 'LOSS'): TelegramChartSpec {
+  const closed = status !== 'ENTRY';
+  const closePrice = signal.closePrice ?? (status === 'LOSS' ? signal.stopLoss : signal.takeProfit);
+  return {
+    tradeId: formatTradeIdLabel(signal.id),
+    symbol: signal.symbol,
+    market: signal.market,
+    timeframe: signal.timeframe,
+    side: signal.side,
+    entry: signal.entry,
+    takeProfit: signal.takeProfit,
+    stopLoss: signal.stopLoss,
+    openedAt: signal.openedAt,
+    closedAt: closed ? (signal.closedAt ?? Date.now()) : undefined,
+    closePrice: closed ? closePrice : undefined,
+    status,
+    durationText: closed ? formatTradeDuration(signal.openedAt, signal.closedAt) : '--',
+    pnlText: closed ? `${percent(signal.entry, closePrice, signal.side).toFixed(2)}%` : '--'
+  };
+}
+
+async function fetchTelegramChartCandles(spec: TelegramChartSpec): Promise<Candle[]> {
+  const step = BACKTEST_STEP_MS[spec.timeframe] ?? 60_000;
+  const from = spec.openedAt - 80 * step;
+  const to = (spec.closedAt ?? Date.now()) + 20 * step;
+  if (spec.timeframe !== '10m') return fetchBinanceKlinesRange(spec.market, spec.symbol, spec.timeframe, from, to);
+  // Binance has no 10m interval: build it from 5m pairs.
+  const fives = await fetchBinanceKlinesRange(spec.market, spec.symbol, '5m', from, to);
+  const out: Candle[] = [];
+  for (let i = 0; i + 1 < fives.length; i += 2) {
+    const a = fives[i];
+    const b = fives[i + 1];
+    out.push({ openTime: a.openTime, open: a.open, high: Math.max(a.high, b.high), low: Math.min(a.low, b.low), close: b.close, volume: a.volume + b.volume, closeTime: b.closeTime });
+  }
+  return out;
+}
+
+async function generateTelegramChartImage(spec: TelegramChartSpec): Promise<Buffer> {
+  const step = BACKTEST_STEP_MS[spec.timeframe] ?? 60_000;
+  const all = await fetchTelegramChartCandles(spec);
+  if (all.length < 5) throw new Error('Not enough candles for the chart.');
+  const entryIndex = all.findIndex(candle => candle.openTime + step > spec.openedAt);
+  const exitIndex = spec.closedAt ? all.findIndex(candle => candle.openTime + step > (spec.closedAt as number)) : -1;
+  const first = Math.max(0, (entryIndex < 0 ? all.length - 1 : entryIndex) - 60);
+  const last = exitIndex < 0 ? all.length - 1 : Math.min(all.length - 1, exitIndex + 15);
+  let candles = all.slice(first, last + 1);
+  if (candles.length > 220) candles = all.slice(Math.max(0, (entryIndex < 0 ? all.length - 1 : entryIndex) - 60), Math.max(0, (entryIndex < 0 ? all.length - 1 : entryIndex) - 60) + 220);
+  if (candles.length === 0) throw new Error('No candles in the chart window.');
+  const visibleEntry = candles.findIndex(candle => candle.openTime + step > spec.openedAt);
+  const visibleExit = spec.closedAt ? candles.findIndex(candle => candle.openTime + step > (spec.closedAt as number)) : -1;
+
+  const width = 1280;
+  const height = 720;
+  const plotLeft = 70;
+  const plotRight = 1110;
+  const plotTop = 165;
+  const plotBottom = 610;
+  const plotW = plotRight - plotLeft;
+  const plotH = plotBottom - plotTop;
+  const priceHigh = Math.max(...candles.map(candle => candle.high), spec.takeProfit, spec.entry);
+  const priceLow = Math.min(...candles.map(candle => candle.low), spec.stopLoss, spec.entry);
+  const pad = Math.max((priceHigh - priceLow) * 0.06, spec.entry * 0.0005);
+  const top = priceHigh + pad;
+  const bottom = priceLow - pad;
+  const yOf = (price: number) => plotTop + (top - price) / Math.max(top - bottom, 1e-12) * plotH;
+  const slot = plotW / candles.length;
+  const xOf = (index: number) => plotLeft + slot * (index + 0.5);
+  const bodyW = Math.max(2, Math.min(18, slot * 0.66));
+  const up = '#00D18F';
+  const down = '#FF365C';
+  const gold = '#F8E7B0';
+  const isLong = spec.side === 'LONG';
+  const sideAccent = isLong ? up : down;
+  const statusColor = spec.status === 'WIN' ? up : spec.status === 'LOSS' ? down : gold;
+  const statusText = spec.status === 'WIN' ? 'TAKE PROFIT' : spec.status === 'LOSS' ? 'STOP LOSS' : 'ENTRY';
+  const band = visibleExit >= 0
+    ? `<rect x="${xOf(visibleEntry).toFixed(1)}" y="${plotTop}" width="${(xOf(visibleExit) - xOf(visibleEntry)).toFixed(1)}" height="${plotH}" fill="${spec.status === 'LOSS' ? down : up}" opacity="0.07"/>`
+    : '';
+
+  const grid = [0, 0.25, 0.5, 0.75, 1].map(ratio => {
+    const price = top - (top - bottom) * ratio;
+    const y = plotTop + plotH * ratio;
+    return `<line x1="${plotLeft}" x2="${plotRight}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#263247" stroke-width="1"/>
+    <text x="${plotRight + 12}" y="${(y + 5).toFixed(1)}" font-size="17" font-weight="700" fill="#8EA0B5" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(formatDisplayNumber(price))}</text>`;
+  }).join('\n');
+
+  const candleSvg = candles.map((candle, index) => {
+    const x = xOf(index);
+    const color = candle.close >= candle.open ? up : down;
+    const bodyTop = yOf(Math.max(candle.open, candle.close));
+    const bodyBottom = yOf(Math.min(candle.open, candle.close));
+    return `<line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${yOf(candle.high).toFixed(1)}" y2="${yOf(candle.low).toFixed(1)}" stroke="${color}" stroke-width="1.5"/>
+    <rect x="${(x - bodyW / 2).toFixed(1)}" y="${bodyTop.toFixed(1)}" width="${bodyW.toFixed(1)}" height="${Math.max(1.5, bodyBottom - bodyTop).toFixed(1)}" fill="${color}"/>`;
+  }).join('\n');
+
+  const levelLine = (price: number, color: string, label: string) => {
+    const y = yOf(price);
+    return `<line x1="${plotLeft}" x2="${plotRight}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${color}" stroke-width="1.6" stroke-dasharray="8 6"/>
+    <rect x="${plotRight + 4}" y="${(y - 14).toFixed(1)}" width="150" height="28" rx="6" fill="${color}"/>
+    <text x="${plotRight + 79}" y="${(y + 6).toFixed(1)}" text-anchor="middle" font-size="16" font-weight="900" fill="#081018" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(label)}</text>`;
+  };
+
+  const entryX = visibleEntry >= 0 ? xOf(visibleEntry) : plotRight - slot;
+  const entryY = yOf(spec.entry);
+  const entryMarker = `<polygon points="${(entryX - 11).toFixed(1)},${(entryY + 26).toFixed(1)} ${(entryX + 11).toFixed(1)},${(entryY + 26).toFixed(1)} ${entryX.toFixed(1)},${(entryY + 6).toFixed(1)}" fill="${gold}"/>
+    <rect x="${(entryX - 70).toFixed(1)}" y="${(entryY + 30).toFixed(1)}" width="140" height="28" rx="7" fill="${gold}"/>
+    <text x="${entryX.toFixed(1)}" y="${(entryY + 50).toFixed(1)}" text-anchor="middle" font-size="16" font-weight="900" fill="#081018" font-family="Segoe UI, Arial, sans-serif">ENTRY ${escapeSvg(formatDisplayNumber(spec.entry))}</text>`;
+
+  const exitMarker = visibleExit >= 0 && spec.closePrice !== undefined ? (() => {
+    const exitX = xOf(visibleExit);
+    const exitY = yOf(spec.closePrice as number);
+    const color = spec.status === 'WIN' ? up : down;
+    return `<polygon points="${(exitX - 11).toFixed(1)},${(exitY - 26).toFixed(1)} ${(exitX + 11).toFixed(1)},${(exitY - 26).toFixed(1)} ${exitX.toFixed(1)},${(exitY - 6).toFixed(1)}" fill="${color}"/>
+    <rect x="${(exitX - 80).toFixed(1)}" y="${(exitY - 60).toFixed(1)}" width="160" height="28" rx="7" fill="${color}"/>
+    <text x="${exitX.toFixed(1)}" y="${(exitY - 40).toFixed(1)}" text-anchor="middle" font-size="16" font-weight="900" fill="#081018" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(`${statusText} ${formatDisplayNumber(spec.closePrice as number)}`)}</text>`;
+  })() : '';
+
+  const timeLabels = [0, 0.25, 0.5, 0.75, 1].map(ratio => {
+    const index = Math.min(candles.length - 1, Math.round((candles.length - 1) * ratio));
+    const label = new Date(candles[index].openTime).toISOString().slice(5, 16).replace('T', ' ');
+    return `<text x="${xOf(index).toFixed(1)}" y="${plotBottom + 28}" text-anchor="middle" font-size="16" font-weight="700" fill="#8EA0B5" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(label)} UTC</text>`;
+  }).join('\n');
+
+  const venueLabel = spec.market === 'futures' ? 'FUTURES' : 'SPOT';
+  const svg = `
+  <svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#0B1220"/>
+        <stop offset="100%" stop-color="#111827"/>
+      </linearGradient>
+    </defs>
+    <rect width="${width}" height="${height}" fill="url(#bg)"/>
+    <text x="40" y="58" font-size="26" font-weight="900" fill="${gold}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(spec.tradeId)}</text>
+    <text x="40" y="112" font-size="50" font-weight="950" fill="#FFFFFF" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(spec.symbol)}</text>
+    <text x="40" y="146" font-size="20" font-weight="800" fill="#8EA0B5" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(`${venueLabel} · ${spec.timeframe} · ${isLong ? 'LONG' : 'SHORT'}`)}</text>
+    <text x="1240" y="58" text-anchor="end" font-size="22" font-weight="900" fill="${statusColor}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(statusText)}</text>
+    <text x="1240" y="100" text-anchor="end" font-size="20" font-weight="800" fill="${sideAccent}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(`Duration ${spec.durationText} · PnL ${spec.pnlText}`)}</text>
+    <rect x="${plotLeft}" y="${plotTop}" width="${plotW}" height="${plotH}" fill="#0E1626" stroke="#263247"/>
+    ${grid}
+    ${band}
+    ${candleSvg}
+    ${levelLine(spec.takeProfit, up, `TP ${formatDisplayNumber(spec.takeProfit)}`)}
+    ${levelLine(spec.stopLoss, down, `SL ${formatDisplayNumber(spec.stopLoss)}`)}
+    ${levelLine(spec.entry, gold, `ENTRY ${formatDisplayNumber(spec.entry)}`)}
+    ${entryMarker}
+    ${exitMarker}
+    ${timeLabels}
+    <text x="40" y="700" font-size="16" font-weight="700" fill="#8EA0B5" font-family="Segoe UI, Arial, sans-serif">Auto Trading System By Muslim Alramadhan</text>
+  </svg>`;
+  return sharp(Buffer.from(svg)).png().toBuffer();
+}
+
+async function sendTelegramNotificationViaBot(botToken: string | undefined, targetChatId: string | undefined, title: string, message: string, level: 'info' | 'win' | 'loss', audience: 'public' | 'private' = 'public', chart?: TelegramChartSpec): Promise<TelegramDeliveryResult> {
   if (!botToken) return { ok: false, message: 'Telegram bot token is missing.' };
   if (!targetChatId) return { ok: false, message: 'Telegram chat id is missing.' };
   if (/^https?:\/\/t\.me\/\+/.test(targetChatId) || /^t\.me\/\+/.test(targetChatId)) {
@@ -6875,7 +7046,13 @@ async function sendTelegramNotificationViaBot(botToken: string | undefined, targ
   const caption = formatTelegramCaption(card);
   let photoErrorMessage = '';
   try {
-    const image = await generateTelegramCard(card, level, audience);
+    // Public signal posts show the chart with entry and exit; the card is the fallback.
+    const image = chart
+      ? await generateTelegramChartImage(chart).catch(error => {
+        console.error('[telegram] chart render failed, using card:', error);
+        return generateTelegramCard(card, level, audience);
+      })
+      : await generateTelegramCard(card, level, audience);
     const form = new FormData();
     form.set('chat_id', resolvedChatId);
     form.set('caption', caption);
@@ -6919,9 +7096,9 @@ async function sendTelegramNotificationViaBot(botToken: string | undefined, targ
   }
 }
 
-async function sendPublicTelegramNotification(title: string, message: string, level: 'info' | 'win' | 'loss') {
+async function sendPublicTelegramNotification(title: string, message: string, level: 'info' | 'win' | 'loss', chart?: TelegramChartSpec) {
   if (!telegramRuntimeSettings.publicChannelEnabled) return { ok: false, message: 'Public Telegram channel alerts are disabled.' };
-  return sendTelegramNotificationViaBot(PUBLIC_TELEGRAM_BOT_TOKEN, PUBLIC_TELEGRAM_CHAT_ID, title, message, level, 'public');
+  return sendTelegramNotificationViaBot(PUBLIC_TELEGRAM_BOT_TOKEN, PUBLIC_TELEGRAM_CHAT_ID, title, message, level, 'public', chart);
 }
 
 async function sendPrivateTelegramNotification(title: string, message: string, level: 'info' | 'win' | 'loss', chatIdOverride?: string) {
@@ -7658,7 +7835,7 @@ async function scanMarket() {
         rejected: scanProgress.rejected + (candidate.signal.ledgerSimulationStatus === 'rejected' ? 1 : 0)
       });
       const payload = buildSignalNotificationPayload(candidate.signal);
-      await notify(payload.title, payload.message, 'info');
+      await notify(payload.title, payload.message, 'info', buildSignalChartSpec(candidate.signal, 'ENTRY'));
       void processLedgerExecutions();
     };
     const scanVenue = async (market: TradingVenue, source: Map<string, PriceTicker>) => {
@@ -7817,7 +7994,7 @@ function closeLedgerSignal(
   broadcast('signalClosed', signal);
   if (!shouldNotify) return;
   const payload = buildSignalCloseNotificationPayload(signal, closeText);
-  void notify(payload.title, payload.message, payload.level);
+  void notify(payload.title, payload.message, payload.level, buildSignalChartSpec(signal, signal.status === 'LOSS' ? 'LOSS' : 'WIN'));
   void deliverPrivateTelegramSignalClose(signal, closeText);
 }
 
@@ -9408,7 +9585,7 @@ let backtestQueue: Promise<void> = Promise.resolve();
 // The 50 most liquid USDT spot pairs (stablecoins, tokenized stocks, gold and leveraged tokens removed).
 const BACKTEST_UNIVERSE: string[] = ['BTCUSDT','ETHUSDT','ZECUSDT','SOLUSDT','XRPUSDT','BNBUSDT','HYPEUSDT','NEARUSDT','DOGEUSDT','ENAUSDT','STRKUSDT','TRXUSDT','PEPEUSDT','HOMEUSDT','ADAUSDT','SUIUSDT','DIAUSDT','WLDUSDT','UNIUSDT','TAOUSDT','LTCUSDT','PUMPUSDT','TOWNSUSDT','LINKUSDT','ONDOUSDT','AVAXUSDT','AAVEUSDT','QNTUSDT','ARBUSDT','INJUSDT','ALGOUSDT','XPLUSDT','TRUMPUSDT','WLFIUSDT','MIRAUSDT','ASTERUSDT','FETUSDT','HBARUSDT','MONUSDT','SKYUSDT','MMTUSDT','XLMUSDT','ZROUSDT','GRAMUSDT','DASHUSDT','MEMEUSDT','INITUSDT','BCHUSDT','CHZUSDT','RVNUSDT'];
 
-const BACKTEST_WINDOW_OPTIONS = [1, 7, 30];
+const BACKTEST_WINDOW_OPTIONS = [1, 7, 30, 90, 180, 270, 365, 730];
 const DAY_MS = 86_400_000;
 
 // Compounds trades one at a time across all coins: full capital each trade, a new trade only after the previous one closed.
@@ -9526,9 +9703,9 @@ app.post('/api/backtest/jobs', requireAuth, (req, res) => {
     res.status(400).json({ ok: false, message: 'Choose at least one timeframe, one strategy and one period.' });
     return;
   }
-  // 1m candles for 50 coins over a month is too much data for one run.
-  if (scope === 'universe' && timeframes.includes('1m') && Math.max(...windows) > 7) {
-    res.status(400).json({ ok: false, message: '1m on all 50 coins supports 1 and 7 days only.' });
+  // 1m candles over a month or more are too much data for one run.
+  if (timeframes.includes('1m') && Math.max(...windows) > 7) {
+    res.status(400).json({ ok: false, message: '1m supports 1 and 7 days only.' });
     return;
   }
   const cutoff = Date.now() - 30 * 60 * 1000;
@@ -9566,7 +9743,7 @@ app.get('/api/backtest/trade-candles', requireAuth, async (req, res) => {
     const to = exitTime + 10 * step;
     const days = Math.min(730, Math.ceil((Date.now() - from) / DAY_MS) + 1);
     const candles = await loadBacktestCandles('spot', symbol, timeframe, days);
-    const window = candles.filter(candle => candle.openTime >= from && candle.openTime <= to).slice(-400);
+    const window = candles.filter(candle => candle.openTime >= from && candle.openTime <= to).slice(-6000);
     res.json({ ok: true, candles: window.map(candle => ({ time: Math.floor(candle.openTime / 1000), open: candle.open, high: candle.high, low: candle.low, close: candle.close })) });
   } catch {
     res.status(502).json({ ok: false, message: 'Could not load candles for this trade.' });

@@ -24391,3 +24391,13 @@ body,
 .backtest-center { text-align: center !important; }
 .backtest-center .backtest-chart-btn { display: inline-block; }
 .backtest-trades-head { align-items: center; }
+
+/* Backtest chart: all-trades mode, toolbar and legend */
+.backtest-trades-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.backtest-chart-tools { display: flex; align-items: center; gap: 8px; }
+.backtest-chart-select { min-height: 34px; padding: 0 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--panel-strong); color: var(--text); font: inherit; font-weight: 700; cursor: pointer; }
+.backtest-chart-legend { display: flex; flex-wrap: wrap; gap: 14px; margin: 0; font-size: 12px; color: var(--soft-text); }
+.backtest-chart-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.backtest-chart-legend .legend-entry { color: var(--accent); font-weight: 800; }
+.backtest-chart-legend .legend-profit { color: var(--success); font-weight: 800; }
+.backtest-chart-legend .legend-loss { color: var(--danger); font-weight: 800; }

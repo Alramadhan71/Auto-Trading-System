@@ -911,7 +911,6 @@ function App() {
   const [signals, setSignals] = useState<Signal[]>([]);
   const [executionSignals, setExecutionSignals] = useState<Signal[]>([]);
   const [notifications, setNotifications] = useState<Notification[]>([]);
-  const [toasts, setToasts] = useState<Notification[]>([]);
   const [stats, setStats] = useState<Stat[]>([]);
   const [page, setPage] = useState<Page>('home');
   const [activeMarketFamily, setActiveMarketFamily] = useState<MarketFamily | null>(null);
@@ -929,9 +928,6 @@ function App() {
     if (saved === 'dark') return 'black';
     return themes.some(item => item.id === saved) ? saved as Theme : 'black';
   });
-  const [toastDuration, setToastDuration] = useState(() => Number(localStorage.getItem('toastDuration') ?? 2000));
-  const [alertsEnabled, setAlertsEnabled] = useState(() => localStorage.getItem('alertsEnabled') !== 'false');
-  const [alertsPanelOpen, setAlertsPanelOpen] = useState(false);
   const [dashboard, setDashboard] = useState<DashboardPayload>(defaultDashboardPayload);
   const [homeIntel, setHomeIntel] = useState<HomeIntelResponse | null>(null);
   const [saudiMarket, setSaudiMarket] = useState<SaudiMarketResponse>(defaultSaudiMarketPayload);
@@ -953,14 +949,6 @@ function App() {
     localStorage.setItem('theme', theme);
   }, [theme]);
 
-  useEffect(() => {
-    localStorage.setItem('toastDuration', String(toastDuration));
-  }, [toastDuration]);
-
-  useEffect(() => {
-    localStorage.setItem('alertsEnabled', String(alertsEnabled));
-    if (!alertsEnabled) setToasts([]);
-  }, [alertsEnabled]);
 
   useEffect(() => {
     api<{ ok: boolean; user: AuthSessionUser | null }>('/api/auth/session')
@@ -1021,7 +1009,7 @@ function App() {
         setDashboard(normalizeDashboardPayload(d.value));
       }
     });
-  }, [toastDuration]);
+  }, []);
 
   // Home intel and Saudi market are slower external data; they load separately.
   useEffect(() => {
@@ -1154,16 +1142,9 @@ function App() {
         }
         if (type === 'notificationsCleared') {
           setNotifications([]);
-          setToasts([]);
         }
         if (type === 'notification') {
           setNotifications(prev => [payload, ...prev.filter(item => item.id !== payload.id)].slice(0, 100));
-          if (alertsEnabled) {
-            setToasts(prev => [payload, ...prev].slice(0, 4));
-            window.setTimeout(() => {
-              setToasts(prev => prev.filter(item => item.id !== payload.id));
-            }, toastDuration);
-          }
         }
         if (type === 'dashboard') {
           setDashboard(prev => normalizeDashboardPayload({ ...prev, ...payload }));
@@ -1236,7 +1217,7 @@ function App() {
       clearInterval(saudiRefresh);
       clearInterval(liveLedgerRefresh);
     };
-  }, [alertsEnabled, toastDuration]);
+  }, []);
 
   // Searches every TRADING symbol Binance lists on both spot and futures, ranked by how closely it matches.
   const searchResults = useMemo(() => {
@@ -1481,14 +1462,6 @@ function App() {
             <span>{logoutBusy ? 'Logging out' : 'Logout'}</span>
           </button>}
           <ThemeStudio currentTheme={theme} onPick={setTheme} />
-          {!authEntryPage && <NotificationSettings
-            duration={toastDuration}
-            enabled={alertsEnabled}
-            onChange={setToastDuration}
-            open={alertsPanelOpen}
-            onToggle={() => setAlertsEnabled(value => !value)}
-            onClose={() => setAlertsPanelOpen(false)}
-          />}
         </div>
       </header>
       <main className={`page-frame page-${page}`}>
@@ -1534,7 +1507,6 @@ function App() {
         />}
         {page === 'auto-trade' && <AutoTradePage analysisStats={deferredStats} analysisNotifications={deferredNotifications} signals={deferredExecutionSignals} strategies={strategies} strategyMarketScope={strategyMarketScope} tickers={tickers} futuresTickers={futuresTickers} selected={selected} timeframes={timeframes} saveSelection={saveSelection} logoutSignal={logoutSignal} logoutBusy={logoutBusy} marketLabel={marketLabel} initialPortalView={autoTradePortalView} onMarketHome={() => navigateToPage('home')} onDashboard={() => navigateToPage('dashboard')} onLogout={handleAppLogout} onAuthChange={setAppSessionUser} onLoginSuccess={enterDashboardAfterLogin} onPortalViewChange={setAutoTradePortalView} />}
       </main>
-      <ToastStack notifications={toasts} onDismiss={(id) => setToasts(prev => prev.filter(item => item.id !== id))} signals={deferredSignals} />
       {chartOpen && <SymbolChartPanel
         symbol={chartSymbol}
         market={chartMarket}
@@ -1547,76 +1519,6 @@ function App() {
   );
 
   return shell;
-}
-
-function NotificationSettings({
-  duration,
-  enabled,
-  onChange,
-  open,
-  onToggle,
-  onClose
-}: {
-  duration: number;
-  enabled: boolean;
-  onChange: (value: number) => void;
-  open: boolean;
-  onToggle: () => void;
-  onClose: () => void;
-}) {
-  const panelRef = useRef<HTMLElement | null>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const handlePointerDown = (event: MouseEvent) => {
-      if (!panelRef.current?.contains(event.target as Node)) onClose();
-    };
-    window.addEventListener('mousedown', handlePointerDown);
-    return () => window.removeEventListener('mousedown', handlePointerDown);
-  }, [open, onClose]);
-
-  return <section ref={panelRef} className={`${open ? 'notification-settings open' : 'notification-settings'} ${enabled ? 'enabled' : 'disabled'}`}>
-    <button type="button" className="notification-settings-trigger" onClick={onToggle} aria-pressed={enabled} aria-label={enabled ? 'Turn alerts off' : 'Turn alerts on'}>
-      <div className="notification-settings-title">
-        <Bell size={14} />
-        <span>Alerts</span>
-      </div>
-      <strong>{enabled ? 'ON' : 'OFF'}</strong>
-    </button>
-    {open && <div className="notification-settings-popover">
-      <div className="toast-duration-grid">
-        {[2000, 4000, 7000, 12000].map(value => <button key={value} className={duration === value ? 'active' : ''} onClick={() => {
-          onChange(value);
-          onClose();
-        }}>
-          {Math.round(value / 1000)}s
-        </button>)}
-      </div>
-    </div>}
-  </section>;
-}
-
-function ToastStack({ notifications, onDismiss, signals }: { notifications: Notification[]; onDismiss: (id: number) => void; signals: Signal[] }) {
-  const signalSideById = new Map(signals.map(signal => [signal.id, signal.side]));
-  if (notifications.length === 0) return null;
-  return <div className="toast-stack" aria-live="polite">
-    {notifications.map(notification => {
-      const side = extractSide(notification.message) ?? signalSideById.get(extractSignalId(notification.title));
-      const outcome = notification.level === 'win' ? 'WIN' : notification.level === 'loss' ? 'LOSS' : 'NEW';
-      return <article key={notification.id} className={`toast ${notification.level}`} onClick={() => onDismiss(notification.id)}>
-        <div className="toast-icon"><Bell size={18} /></div>
-        <div>
-          <header>
-            <strong>{formatToastTitle(notification)}</strong>
-            <span className={`toast-outcome ${notification.level}`}>{outcome}</span>
-            <button onClick={(event) => { event.stopPropagation(); onDismiss(notification.id); }} aria-label="Dismiss notification">x</button>
-          </header>
-          <p className="toast-compact-line">{side && <SideBadge side={side} />} <b className={notification.level === 'loss' ? 'bad' : notification.level === 'win' ? 'good' : ''}>{formatToastSummary(notification)}</b></p>
-          <small>{time(notification.time)}</small>
-        </div>
-      </article>;
-    })}
-  </div>;
 }
 
 function NotificationsPanel({
@@ -3723,7 +3625,7 @@ type BacktestJobResult ={ rows: BacktestRow[]; coins: string[]; failedCoins: num
 type BacktestJobView = { id: string; status: 'queued' | 'running' | 'done' | 'error'; progress: number; message: string; error?: string; result?: BacktestJobResult };
 
 const BACKTEST_TIMEFRAMES: BacktestTimeframe[] = ['1m', '5m', '10m', '15m', '1h', '2h', '4h', '1d'];
-const BACKTEST_PERIODS = [{ days: 1, label: '1 day (last 24h)' }, { days: 7, label: '7 days' }, { days: 30, label: '30 days' }];
+const BACKTEST_PERIODS = [{ days: 1, label: '1 day (last 24h)' }, { days: 7, label: '7 days' }, { days: 30, label: '30 days' }, { days: 90, label: '3 months' }, { days: 180, label: '6 months' }, { days: 270, label: '9 months' }, { days: 365, label: '1 year' }, { days: 730, label: '2 years' }];
 
 const backtestPct = (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`;
 const backtestDate = (value: number) => new Date(value).toISOString().slice(0, 16).replace('T', ' ');
@@ -3833,11 +3735,12 @@ function BacktestTopCards({ row }: { row: BacktestRow }) {
       <article><span>Trades</span><strong>{row.trades}</strong></article>
       <article><span>Avg duration</span><strong>{row.trades ? backtestDuration(row.avgBars * BACKTEST_STEP_MS[row.timeframe]) : '-'}</strong></article>
       <article><span>Net result (from 100 USDT)</span><strong className={row.returnPct >= 0 ? 'good' : 'bad'}>{`${backtestUsd(row.returnPct)} · ${backtestPct(row.returnPct)}`}</strong></article>
+      <article><span>Total capital (from 100 USDT)</span><strong className={row.returnPct >= 0 ? 'good' : 'bad'}>{`${(100 + row.returnPct).toFixed(2)} USDT`}</strong></article>
     </div>
     <p className="backtest-note">{`Selected result: ${row.strategyName} · ${row.timeframe} · ${periodText}`}</p>
   </div>;
 }
-function BacktestTradesDetail({ selector, trades, total, loading, error, stepMs, onChart, onExport }: { selector: React.ReactNode; trades: BacktestTradeView[]; total: number; loading: boolean; error: string; stepMs: number; onChart: (trade: BacktestTradeView) => void; onExport: (trades: BacktestTradeView[]) => void }) {
+function BacktestTradesDetail({ selector, trades, total, loading, error, stepMs, onChart, onChartAll, onExport }: { selector: React.ReactNode; trades: BacktestTradeView[]; total: number; loading: boolean; error: string; stepMs: number; onChart: (trade: BacktestTradeView) => void; onChartAll: () => void; onExport: (trades: BacktestTradeView[]) => void }) {
   const PAGE_SIZE = 25;
   const [page, setPage] = useState(0);
   const [sortKey, setSortKey] = useState<'entryTime' | 'bars' | 'netPct' | 'capital'>('entryTime');
@@ -3856,7 +3759,10 @@ function BacktestTradesDetail({ selector, trades, total, loading, error, stepMs,
   return <div className="backtest-trades">
     <div className="backtest-trades-head">
       <div className="backtest-trades-selector">{selector}</div>
-      <button type="button" className="backtest-btn secondary" onClick={() => onExport(sorted)} disabled={!trades.length}>Export CSV</button>
+      <div className="backtest-trades-actions">
+        <button type="button" className="backtest-btn secondary" onClick={onChartAll} disabled={!trades.length}>Chart all trades</button>
+        <button type="button" className="backtest-btn secondary" onClick={() => onExport(sorted)} disabled={!trades.length}>Export CSV</button>
+      </div>
     </div>
     {loading && <p className="backtest-note">Loading trades...</p>}
     {error && <p className="notifications-clear-error" role="alert">{error}</p>}
@@ -3892,17 +3798,27 @@ function BacktestTradesDetail({ selector, trades, total, loading, error, stepMs,
   </div>;
 }
 
-function BacktestTradeChart({ trade, timeframe, onClose }: { trade: BacktestTradeView; timeframe: BacktestTimeframe; onClose: () => void }) {
+function BacktestChartModal({ trades, timeframe, focus, onClose }: { trades: BacktestTradeView[]; timeframe: BacktestTimeframe; focus: BacktestTradeView | null; onClose: () => void }) {
+  const symbols = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const trade of trades) counts.set(trade.symbol, (counts.get(trade.symbol) ?? 0) + 1);
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([name]) => name);
+  }, [trades]);
+  const [symbol, setSymbol] = useState(focus?.symbol ?? symbols[0] ?? '');
+  const symbolTrades = useMemo(() => trades.filter(trade => trade.symbol === symbol).sort((a, b) => a.entryTime - b.entryTime), [trades, symbol]);
+  const single = trades.length === 1 ? trades[0] : null;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [state, setState] = useState<{ loading: boolean; error: string }>({ loading: true, error: '' });
   useEffect(() => {
     const container = containerRef.current;
-    if (!container) return;
+    if (!container || symbolTrades.length === 0) return;
     let cancelled = false;
+    setState({ loading: true, error: '' });
     const cssVar = (name: string, fallback: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
     const border = cssVar('--border', '#334155');
     const up = cssVar('--success', '#00b894');
     const down = cssVar('--danger', '#ff4d5a');
+    const accent = cssVar('--accent', '#3b82f6');
     const chart = createChart(container, {
       width: container.clientWidth,
       height: container.clientHeight,
@@ -3919,50 +3835,77 @@ function BacktestTradeChart({ trade, timeframe, onClose }: { trade: BacktestTrad
       borderDownColor: down,
       wickUpColor: up,
       wickDownColor: down,
-      priceFormat: { type: 'price', precision: pricePrecisionFor(trade.entry), minMove: 0.00000001 }
+      priceFormat: { type: 'price', precision: pricePrecisionFor(symbolTrades[0].entry), minMove: 0.00000001 }
     });
-    addTradeLevelLine(series, trade.entry, 'Entry', cssVar('--accent', '#3b82f6'));
-    addTradeLevelLine(series, trade.target, 'TP', up);
-    addTradeLevelLine(series, trade.stop, 'SL', down);
+    if (single) {
+      addTradeLevelLine(series, single.entry, 'Entry', accent);
+      addTradeLevelLine(series, single.target, 'TP', up);
+      addTradeLevelLine(series, single.stop, 'SL', down);
+    }
     const resize = new ResizeObserver(entries => {
       const rect = entries[0]?.contentRect;
       if (rect) chart.applyOptions({ width: rect.width, height: rect.height });
     });
     resize.observe(container);
-    api<{ ok: boolean; candles: { time: number; open: number; high: number; low: number; close: number }[] }>(`/api/backtest/trade-candles?symbol=${encodeURIComponent(trade.symbol)}&timeframe=${timeframe}&entryTime=${trade.entryTime}&exitTime=${trade.exitTime}`)
+    const from = symbolTrades[0].entryTime;
+    const to = Math.max(...symbolTrades.map(trade => trade.exitTime));
+    api<{ ok: boolean; candles: { time: number; open: number; high: number; low: number; close: number }[] }>(`/api/backtest/trade-candles?symbol=${encodeURIComponent(symbol)}&timeframe=${timeframe}&entryTime=${from}&exitTime=${to}`)
       .then(response => {
         if (cancelled) return;
         const candles = response.candles;
         series.setData(candles.map(candle => ({ time: candle.time as UTCTimestamp, open: candle.open, high: candle.high, low: candle.low, close: candle.close })));
-        // Markers sit on the candle that contains the entry and the exit moments.
+        // Each marker sits on the candle that contains the entry or exit moment.
         const candleAt = (ms: number) => {
           const seconds = ms / 1000;
           let found = candles[0]?.time ?? seconds;
           for (const candle of candles) if (candle.time <= seconds) found = candle.time;
           return found as UTCTimestamp;
         };
-        createSeriesMarkers(series, [
-          { time: candleAt(trade.entryTime), position: 'belowBar', color: cssVar('--accent', '#3b82f6'), shape: 'arrowUp', text: `Entry ${fmtPrice(trade.entry)}` },
-          { time: candleAt(trade.exitTime), position: 'aboveBar', color: trade.netPct >= 0 ? up : down, shape: 'arrowDown', text: `${BACKTEST_REASON[trade.exitReason] ?? trade.exitReason} ${backtestPct(trade.netPct)}` }
-        ]);
+        const markers = symbolTrades.flatMap(trade => [
+          {
+            time: candleAt(trade.entryTime),
+            position: 'belowBar' as const,
+            color: accent,
+            shape: 'arrowUp' as const,
+            text: single ? `Entry ${fmtPrice(trade.entry)}` : ''
+          },
+          {
+            time: candleAt(trade.exitTime),
+            position: 'aboveBar' as const,
+            color: trade.netPct >= 0 ? up : down,
+            shape: 'arrowDown' as const,
+            text: single ? `${BACKTEST_REASON[trade.exitReason] ?? trade.exitReason} ${backtestPct(trade.netPct)}` : backtestPct(trade.netPct)
+          }
+        ]).sort((a, b) => (a.time as number) - (b.time as number));
+        createSeriesMarkers(series, markers);
         chart.timeScale().fitContent();
         setState({ loading: false, error: '' });
       })
       .catch(() => {
-        if (!cancelled) setState({ loading: false, error: 'Could not load candles for this trade.' });
+        if (!cancelled) setState({ loading: false, error: 'Could not load candles for this chart.' });
       });
     return () => {
       cancelled = true;
       resize.disconnect();
       chart.remove();
     };
-  }, [trade, timeframe]);
+  }, [symbolTrades, symbol, timeframe, single]);
+  const wins = symbolTrades.filter(trade => trade.netPct >= 0).length;
+  const title = single
+    ? `${single.symbol} · ${timeframe} · ${BACKTEST_REASON[single.exitReason] ?? single.exitReason} · ${backtestPct(single.netPct)}`
+    : `${symbol} · ${timeframe} · ${symbolTrades.length} trades · ${wins} profit · ${symbolTrades.length - wins} loss`;
   return createPortal(<div className="backtest-chart-overlay" onMouseDown={onClose}>
     <div className="backtest-chart-modal" onMouseDown={event => event.stopPropagation()}>
       <div className="backtest-chart-head">
-        <strong>{`${trade.symbol} · ${timeframe} · ${BACKTEST_REASON[trade.exitReason] ?? trade.exitReason} · ${backtestPct(trade.netPct)}`}</strong>
-        <button type="button" className="backtest-btn secondary" onClick={onClose}>Close</button>
+        <strong>{title}</strong>
+        <div className="backtest-chart-tools">
+          {symbols.length > 1 && <select className="backtest-chart-select" value={symbol} onChange={event => setSymbol(event.target.value)} aria-label="Coin">
+            {symbols.map(name => <option key={name} value={name}>{name}</option>)}
+          </select>}
+          <button type="button" className="backtest-btn secondary" onClick={onClose}>Close</button>
+        </div>
       </div>
+      {!single && <p className="backtest-chart-legend"><span className="legend-entry">▲ Entry</span><span className="legend-profit">▼ Exit with profit</span><span className="legend-loss">▼ Exit with loss</span></p>}
       <div className="backtest-chart-body" ref={containerRef} />
       {state.loading && <p className="backtest-note">Loading chart...</p>}
       {state.error && <p className="notifications-clear-error" role="alert">{state.error}</p>}
@@ -3985,7 +3928,7 @@ function BacktestPanel() {
   const [failures, setFailures] = useState(0);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [tradeState, setTradeState] = useState<{ loading: boolean; total: number; trades: BacktestTradeView[]; error: string }>({ loading: false, total: 0, trades: [], error: '' });
-  const [chartTrade, setChartTrade] = useState<BacktestTradeView | null>(null);
+  const [chartState, setChartState] = useState<{ trades: BacktestTradeView[]; focus: BacktestTradeView | null } | null>(null);
   const isRunning = job?.status === 'queued' || job?.status === 'running';
   const rows = job?.result?.rows ?? null;
   const rowKey = (row: BacktestRow) => `${row.strategyId}|${row.timeframe}|${row.days}`;
@@ -4079,7 +4022,7 @@ function BacktestPanel() {
 
   const maxDays = windows.length ? Math.max(...windows) : 0;
   const coinCount = scope === 'universe' ? universe.length : 1;
-  const heavy = scope === 'universe' && timeframes.includes('1m') && maxDays > 7;
+  const heavy = timeframes.includes('1m') && maxDays > 7;
   const canRun = !busy && !isRunning && timeframes.length > 0 && strategyIds.length > 0 && windows.length > 0 && (scope === 'universe' || symbol.trim() !== '') && !heavy;
   const estimate = timeframes.length && windows.length ? estimateBacktest(coinCount, timeframes, maxDays) : null;
 
@@ -4116,10 +4059,11 @@ function BacktestPanel() {
       loading={tradeState.loading}
       error={tradeState.error}
       stepMs={BACKTEST_STEP_MS[selectedRow.timeframe]}
-      onChart={setChartTrade}
+      onChart={trade => setChartState({ trades: [trade], focus: trade })}
+      onChartAll={() => setChartState({ trades: tradeState.trades, focus: null })}
       onExport={exportCsv}
     />}
-    {chartTrade && selectedRow && <BacktestTradeChart trade={chartTrade} timeframe={selectedRow.timeframe} onClose={() => setChartTrade(null)} />}
+    {chartState && selectedRow && <BacktestChartModal trades={chartState.trades} timeframe={selectedRow.timeframe} focus={chartState.focus} onClose={() => setChartState(null)} />}
   </section>;
 }
 
@@ -7260,7 +7204,7 @@ function AutoTradePage({
             {livePortfolioLoading && autoMode === 'live' && <p className="empty">Loading live portfolio ledger...</p>}
               {!livePortfolioLoading && <div className="trade-ledger-shell portfolio-ledger-shell" ref={acceptedPortfolioSectionRef}>
                 <div className="trade-ledger-toolbar portfolio-ledger-toolbar">
-                  <strong className="portfolio-ledger-title">{autoMode === 'shadow' ? 'Accepted Shadow Trades' : 'Accepted Portfolio Trades'}</strong>
+                  <strong className="portfolio-ledger-title">{autoMode === 'shadow' ? 'Shadow Positions' : 'Positions'}</strong>
                   <div className="portfolio-kind-menu">
                     {([
                       ['all', 'Both'],
@@ -9301,7 +9245,7 @@ function PerformanceChart({
         {tradeRows.length === 0 && <p className="empty">No trades generated for this selection yet.</p>}
       {tradeRows.length > 0 && <div className="trade-ledger-shell trade-ledger-shell-accepted">
         <div className="trade-ledger-toolbar">
-          <strong className="portfolio-ledger-title">Accepted Trades</strong>
+          <strong className="portfolio-ledger-title">Trade History</strong>
           <div className="ledger-search-input trade-ledger-search">
             <Search size={16} />
             <input
@@ -9375,53 +9319,6 @@ function PerformanceChart({
         <article><span>Accepted Net PnL</span><strong className={acceptedLedgerPnlCards.netPnl >= 0 ? 'good' : 'bad'}>{formatSignedPct(acceptedLedgerPnlCards.netPnl)}</strong><small>{formatSignedUsdtValue(acceptedLedgerPnlCards.netUsdt)}</small></article>
         <article><span>Accepted Spot PnL</span><strong className={acceptedLedgerPnlCards.spotPnl >= 0 ? 'good' : 'bad'}>{formatSignedPct(acceptedLedgerPnlCards.spotPnl)}</strong><small>{formatSignedUsdtValue(acceptedLedgerPnlCards.spotUsdt)}</small></article>
         <article><span>Accepted Futures PnL</span><strong className={acceptedLedgerPnlCards.futuresPnl >= 0 ? 'good' : 'bad'}>{formatSignedPct(acceptedLedgerPnlCards.futuresPnl)}</strong><small>{formatSignedUsdtValue(acceptedLedgerPnlCards.futuresUsdt)}</small></article>
-      </div>}
-      {tradeRows.length > 0 && <div className="trade-ledger-shell trade-ledger-shell-rejected">
-        <div className="trade-ledger-toolbar">
-          <strong className="portfolio-ledger-title">Rejected Simulation</strong>
-          <div className="ledger-search-input trade-ledger-search">
-            <Search size={16} />
-            <input
-              id="rejected-ledger-trade-search"
-              type="search"
-              value={rejectedLedgerTradeQuery}
-              onChange={event => {
-                setRejectedLedgerTradeQuery(event.target.value);
-                setRejectedLedgerScrollTop(0);
-              }}
-              placeholder="Search rejected: T-0002B, symbol, strategy"
-              spellCheck={false}
-              autoComplete="off"
-            />
-            {rejectedLedgerTradeQuery && <button type="button" className="ledger-search-clear" onClick={() => {
-              setRejectedLedgerTradeQuery('');
-              setRejectedLedgerScrollTop(0);
-            }}>Clear</button>}
-          </div>
-        </div>
-        <div className="trade-ledger-scroll rejected-ledger-scroll" onScroll={event => setRejectedLedgerScrollTop(event.currentTarget.scrollTop)}>
-          <table className="trade-ledger trade-ledger-body sim-rejected-table">
-            <thead>
-              <tr>
-                {rejectedTradeLedgerColumns.map(column => <th key={column}><LedgerHeaderCell column={column} /></th>)}
-              </tr>
-            </thead>
-            <tbody>
-              {rejectedTradeRows.length === 0 && <tr><td colSpan={7} className="empty">No Rejected Simulation trades matched this selection.</td></tr>}
-              {rejectedLedgerTopSpacerHeight > 0 && <tr aria-hidden="true" className="ledger-spacer-row"><td colSpan={7} style={{ height: `${rejectedLedgerTopSpacerHeight}px` }} /></tr>}
-              {visibleRejectedTradeRows.map(row => <tr key={`rejected-${row.id}`} className="chartable-row" onClick={() => setChartTrade(row)} title={row.ledgerSimulationNotes?.join(' | ') || 'Open Binance live chart'}>
-                <td>{formatTradeLabel(row.id)}</td>
-                <td><strong>{row.symbol}</strong></td>
-                <td><span className="strategy-cell">{row.strategyName}</span></td>
-                <td className="ledger-reject-reason"><span>{ledgerRejectReason(row)}</span></td>
-                <td><SideBadge side={row.side} /></td>
-                <td><span className="ledger-venue-cell"><strong>{row.market === 'futures' ? 'Futures x1' : 'Spot'}</strong></span></td>
-                <td>{row.timeframe}</td>
-              </tr>)}
-              {rejectedLedgerBottomSpacerHeight > 0 && <tr aria-hidden="true" className="ledger-spacer-row"><td colSpan={7} style={{ height: `${rejectedLedgerBottomSpacerHeight}px` }} /></tr>}
-            </tbody>
-          </table>
-        </div>
       </div>}
     </div>}
 
