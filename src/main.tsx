@@ -3,7 +3,7 @@ import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'r
 import { createRoot } from 'react-dom/client';
 import { Activity, AlertCircle, ArrowDownRight, ArrowUpRight, BarChart3, Bell, Bot, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ExternalLink, Eye, EyeOff, Flame, FlaskConical, Gauge, Globe2, Home, KeyRound, Landmark, LogIn, LogOut, Moon, Newspaper, Search, Send, ShieldAlert, Sparkles, Sun, Target, TrendingUp, UserCog, Users, Wallet } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { CandlestickSeries, createChart, LineStyle, type CandlestickData, type IChartApi, type ISeriesApi, type UTCTimestamp } from 'lightweight-charts';
+import { CandlestickSeries, createChart, createSeriesMarkers, LineStyle, type CandlestickData, type IChartApi, type ISeriesApi, type UTCTimestamp } from 'lightweight-charts';
 import './styles.css';
 
 type Risk = 'medium' | 'high';
@@ -3718,7 +3718,7 @@ function SidebarAvatarCropper({ editor }: { editor: ReturnType<typeof useSidebar
 
 type BacktestTimeframe = '1m' | '5m' | '10m' | '15m' | '1h' | '2h' | '4h' | '1d';
 type BacktestRow = { strategyId: string; strategyName: string; timeframe: BacktestTimeframe; days: number; returnPct: number; trades: number; avgBars: number };
-type BacktestTradeView = { symbol: string; entryTime: number; exitTime: number; entry: number; exit: number; exitReason: string; bars: number; netPct: number; capital: number };
+type BacktestTradeView = { symbol: string; entryTime: number; exitTime: number; entry: number; exit: number; stop: number; target: number; exitReason: string; bars: number; netPct: number; capital: number };
 type BacktestJobResult ={ rows: BacktestRow[]; coins: string[]; failedCoins: number; stepMs: number };
 type BacktestJobView = { id: string; status: 'queued' | 'running' | 'done' | 'error'; progress: number; message: string; error?: string; result?: BacktestJobResult };
 
@@ -3837,7 +3837,7 @@ function BacktestTopCards({ row }: { row: BacktestRow }) {
     <p className="backtest-note">{`Top result: ${row.strategyName} · ${row.timeframe} · ${periodText}`}</p>
   </div>;
 }
-function BacktestTradesDetail({ title, trades, total, loading, error, stepMs, onClose }: { title: string; trades: BacktestTradeView[]; total: number; loading: boolean; error: string; stepMs: number; onClose: () => void }) {
+function BacktestTradesDetail({ selector, trades, total, loading, error, stepMs, onChart, onExport }: { selector: React.ReactNode; trades: BacktestTradeView[]; total: number; loading: boolean; error: string; stepMs: number; onChart: (trade: BacktestTradeView) => void; onExport: (trades: BacktestTradeView[]) => void }) {
   const PAGE_SIZE = 25;
   const [page, setPage] = useState(0);
   const [sortKey, setSortKey] = useState<'entryTime' | 'bars' | 'netPct' | 'capital'>('entryTime');
@@ -3853,25 +3853,10 @@ function BacktestTradesDetail({ title, trades, total, loading, error, stepMs, on
   const header = (key: typeof sortKey, text: string) => <th className="backtest-sortable" onClick={() => sortBy(key)}>
     {text}{sortKey === key ? (sortDir === 'asc' ? ' ▲' : ' ▼') : ''}
   </th>;
-  const exportCsv = () => {
-    const lines = [
-      'Coin,Entry time,Exit time,Entry,Exit,Exit reason,Duration (min),Net %,Capital (USDT)',
-      ...sorted.map(trade => [trade.symbol, backtestDate(trade.entryTime), backtestDate(trade.exitTime), trade.entry, trade.exit, BACKTEST_REASON[trade.exitReason] ?? trade.exitReason, Math.round(trade.bars * stepMs / 60000), trade.netPct.toFixed(4), trade.capital.toFixed(4)].join(','))
-    ];
-    const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'backtest-trades.csv';
-    link.click();
-    URL.revokeObjectURL(url);
-  };
   return <div className="backtest-trades">
     <div className="backtest-trades-head">
-      <strong>{title}</strong>
-      <div>
-        <button type="button" className="backtest-btn secondary" onClick={exportCsv} disabled={!trades.length}>Export CSV</button>
-        <button type="button" className="backtest-btn secondary" onClick={onClose}>Close</button>
-      </div>
+      {selector}
+      <button type="button" className="backtest-btn secondary" onClick={() => onExport(sorted)} disabled={!trades.length}>Export CSV</button>
     </div>
     {loading && <p className="backtest-note">Loading trades...</p>}
     {error && <p className="notifications-clear-error" role="alert">{error}</p>}
@@ -3880,7 +3865,7 @@ function BacktestTradesDetail({ title, trades, total, loading, error, stepMs, on
       <div className="backtest-trades-scroll">
         <table className="backtest-table backtest-trades-table">
           <thead><tr>
-            <th>#</th><th>Coin</th>{header('entryTime', 'Entry time')}<th>Exit time</th><th>Entry</th><th>Exit</th><th>Exit reason</th>{header('bars', 'Duration')}{header('netPct', 'Net %')}{header('capital', 'Capital (USDT)')}
+            <th>#</th><th>Coin</th>{header('entryTime', 'Entry time')}<th>Exit time</th><th>Entry</th><th>Exit</th><th>Exit reason</th>{header('bars', 'Duration')}{header('netPct', 'Net %')}{header('capital', 'Capital (USDT)')}<th>Chart</th>
           </tr></thead>
           <tbody>{current.map((trade, index) => <tr key={`${trade.symbol}-${trade.entryTime}-${index}`}>
             <td>{page * PAGE_SIZE + index + 1}</td>
@@ -3893,6 +3878,7 @@ function BacktestTradesDetail({ title, trades, total, loading, error, stepMs, on
             <td>{backtestDuration(trade.bars * stepMs)}</td>
             <td className={trade.netPct >= 0 ? 'good' : 'bad'}>{backtestPct(trade.netPct)}</td>
             <td>{trade.capital.toFixed(2)}</td>
+            <td><button type="button" className="backtest-chart-btn" onClick={() => onChart(trade)}>Chart</button></td>
           </tr>)}</tbody>
         </table>
       </div>
@@ -3906,28 +3892,111 @@ function BacktestTradesDetail({ title, trades, total, loading, error, stepMs, on
   </div>;
 }
 
+function BacktestTradeChart({ trade, timeframe, onClose }: { trade: BacktestTradeView; timeframe: BacktestTimeframe; onClose: () => void }) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [state, setState] = useState<{ loading: boolean; error: string }>({ loading: true, error: '' });
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+    let cancelled = false;
+    const cssVar = (name: string, fallback: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+    const border = cssVar('--border', '#334155');
+    const up = cssVar('--success', '#00b894');
+    const down = cssVar('--danger', '#ff4d5a');
+    const chart = createChart(container, {
+      width: container.clientWidth,
+      height: container.clientHeight,
+      layout: { background: { color: cssVar('--panel-strong', '#131722') }, textColor: cssVar('--soft-text', '#d1d5db') },
+      grid: { vertLines: { color: colorMixFallback(border, '22') }, horzLines: { color: colorMixFallback(border, '22') } },
+      rightPriceScale: { borderColor: colorMixFallback(border, '55') },
+      timeScale: { borderColor: colorMixFallback(border, '55'), timeVisible: true, secondsVisible: false },
+      crosshair: { mode: 0 }
+    });
+    const series = chart.addSeries(CandlestickSeries, {
+      upColor: up,
+      downColor: down,
+      borderUpColor: up,
+      borderDownColor: down,
+      wickUpColor: up,
+      wickDownColor: down,
+      priceFormat: { type: 'price', precision: pricePrecisionFor(trade.entry), minMove: 0.00000001 }
+    });
+    addTradeLevelLine(series, trade.entry, 'Entry', cssVar('--accent', '#3b82f6'));
+    addTradeLevelLine(series, trade.target, 'TP', up);
+    addTradeLevelLine(series, trade.stop, 'SL', down);
+    const resize = new ResizeObserver(entries => {
+      const rect = entries[0]?.contentRect;
+      if (rect) chart.applyOptions({ width: rect.width, height: rect.height });
+    });
+    resize.observe(container);
+    api<{ ok: boolean; candles: { time: number; open: number; high: number; low: number; close: number }[] }>(`/api/backtest/trade-candles?symbol=${encodeURIComponent(trade.symbol)}&timeframe=${timeframe}&entryTime=${trade.entryTime}&exitTime=${trade.exitTime}`)
+      .then(response => {
+        if (cancelled) return;
+        const candles = response.candles;
+        series.setData(candles.map(candle => ({ time: candle.time as UTCTimestamp, open: candle.open, high: candle.high, low: candle.low, close: candle.close })));
+        // Markers sit on the candle that contains the entry and the exit moments.
+        const candleAt = (ms: number) => {
+          const seconds = ms / 1000;
+          let found = candles[0]?.time ?? seconds;
+          for (const candle of candles) if (candle.time <= seconds) found = candle.time;
+          return found as UTCTimestamp;
+        };
+        createSeriesMarkers(series, [
+          { time: candleAt(trade.entryTime), position: 'belowBar', color: cssVar('--accent', '#3b82f6'), shape: 'arrowUp', text: `Entry ${fmtPrice(trade.entry)}` },
+          { time: candleAt(trade.exitTime), position: 'aboveBar', color: trade.netPct >= 0 ? up : down, shape: 'arrowDown', text: `${BACKTEST_REASON[trade.exitReason] ?? trade.exitReason} ${backtestPct(trade.netPct)}` }
+        ]);
+        chart.timeScale().fitContent();
+        setState({ loading: false, error: '' });
+      })
+      .catch(() => {
+        if (!cancelled) setState({ loading: false, error: 'Could not load candles for this trade.' });
+      });
+    return () => {
+      cancelled = true;
+      resize.disconnect();
+      chart.remove();
+    };
+  }, [trade, timeframe]);
+  return createPortal(<div className="backtest-chart-overlay" onMouseDown={onClose}>
+    <div className="backtest-chart-modal" onMouseDown={event => event.stopPropagation()}>
+      <div className="backtest-chart-head">
+        <strong>{`${trade.symbol} · ${timeframe} · ${BACKTEST_REASON[trade.exitReason] ?? trade.exitReason} · ${backtestPct(trade.netPct)}`}</strong>
+        <button type="button" className="backtest-btn secondary" onClick={onClose}>Close</button>
+      </div>
+      <div className="backtest-chart-body" ref={containerRef} />
+      {state.loading && <p className="backtest-note">Loading chart...</p>}
+      {state.error && <p className="notifications-clear-error" role="alert">{state.error}</p>}
+    </div>
+  </div>, document.body);
+}
+
 function BacktestPanel() {
   const [strategies, setStrategies] = useState<{ id: string; name: string }[]>([]);
   const [universe, setUniverse] = useState<string[]>([]);
   const [catalog, setCatalog] = useState<string[]>([]);
   const [scope, setScope] = useState<'single' | 'universe'>('single');
   const [symbol, setSymbol] = useState('BTCUSDT');
-  const [timeframes, setTimeframes] = useState<BacktestTimeframe[]>(['5m']);
+  const [timeframes, setTimeframes] = useState<BacktestTimeframe[]>(['1m']);
   const [strategyIds, setStrategyIds] = useState<string[]>([]);
-  const [windows, setWindows] = useState<number[]>([1, 7, 30]);
+  const [windows, setWindows] = useState<number[]>([1]);
   const [job, setJob] = useState<BacktestJobView | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [failures, setFailures] = useState(0);
-  const [openKey, setOpenKey] = useState<string | null>(null);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [tradeState, setTradeState] = useState<{ loading: boolean; total: number; trades: BacktestTradeView[]; error: string }>({ loading: false, total: 0, trades: [], error: '' });
+  const [chartTrade, setChartTrade] = useState<BacktestTradeView | null>(null);
   const isRunning = job?.status === 'queued' || job?.status === 'running';
+  const rows = job?.result?.rows ?? null;
+  const rowKey = (row: BacktestRow) => `${row.strategyId}|${row.timeframe}|${row.days}`;
+  const periodLabel = (days: number) => BACKTEST_PERIODS.find(item => item.days === days)?.label ?? `${days} days`;
+  const selectedRow = rows?.find(row => rowKey(row) === selectedKey) ?? rows?.[0] ?? null;
 
   useEffect(() => {
     api<{ strategies: { id: string; name: string }[]; universe: string[] }>('/api/backtest/strategies')
       .then(response => {
         setStrategies(response.strategies);
-        setStrategyIds(response.strategies.map(item => item.id));
+        setStrategyIds(response.strategies.slice(0, 1).map(item => item.id));
         setUniverse(response.universe);
       })
       .catch(() => setError('Could not load strategies. Please log in again.'));
@@ -3957,26 +4026,29 @@ function BacktestPanel() {
     return () => window.clearTimeout(timer);
   }, [job, failures]);
 
-  const rowKey = (row: BacktestRow) => `${row.strategyId}|${row.timeframe}|${row.days}`;
-  const openTrades = (row: BacktestRow) => {
-    const key = rowKey(row);
-    if (openKey === key) {
-      setOpenKey(null);
-      return;
-    }
-    if (!job?.id) return;
-    setOpenKey(key);
+  // When the run finishes, show the best result's trades by default.
+  useEffect(() => {
+    if (job?.status === 'done' && rows?.length && selectedKey === null) setSelectedKey(rowKey(rows[0]));
+  }, [job?.status, rows, selectedKey]);
+
+  // Load the trades of the selected result.
+  useEffect(() => {
+    if (!job?.id || job.status !== 'done' || !selectedRow) return;
     setTradeState({ loading: true, total: 0, trades: [], error: '' });
-    api<{ ok: boolean; total: number; trades: BacktestTradeView[] }>(`/api/backtest/jobs/${job.id}/trades?strategyId=${encodeURIComponent(row.strategyId)}&timeframe=${row.timeframe}&days=${row.days}`)
-      .then(response => setTradeState({ loading: false, total: response.total, trades: response.trades, error: '' }))
-      .catch(() => setTradeState({ loading: false, total: 0, trades: [], error: 'Could not load trades for this result.' }));
-  };
+    let cancelled = false;
+    api<{ ok: boolean; total: number; trades: BacktestTradeView[] }>(`/api/backtest/jobs/${job.id}/trades?strategyId=${encodeURIComponent(selectedRow.strategyId)}&timeframe=${selectedRow.timeframe}&days=${selectedRow.days}`)
+      .then(response => { if (!cancelled) setTradeState({ loading: false, total: response.total, trades: response.trades, error: '' }); })
+      .catch(() => { if (!cancelled) setTradeState({ loading: false, total: 0, trades: [], error: 'Could not load trades for this result.' }); });
+    return () => { cancelled = true; };
+  }, [job?.id, job?.status, selectedKey]);
 
   const start = async () => {
     setError('');
     setBusy(true);
     setJob(null);
     setFailures(0);
+    setSelectedKey(null);
+    setTradeState({ loading: false, total: 0, trades: [], error: '' });
     try {
       const response = await api<{ ok: boolean; jobId: string }>('/api/backtest/jobs', {
         method: 'POST',
@@ -3991,13 +4063,25 @@ function BacktestPanel() {
     }
   };
 
+  const exportCsv = (list: BacktestTradeView[]) => {
+    const stepMs = selectedRow ? BACKTEST_STEP_MS[selectedRow.timeframe] : 60_000;
+    const lines = [
+      'Coin,Entry time,Exit time,Entry,Exit,Exit reason,Duration (min),Net %,Capital (USDT)',
+      ...list.map(trade => [trade.symbol, backtestDate(trade.entryTime), backtestDate(trade.exitTime), trade.entry, trade.exit, BACKTEST_REASON[trade.exitReason] ?? trade.exitReason, Math.round(trade.bars * stepMs / 60000), trade.netPct.toFixed(4), trade.capital.toFixed(4)].join(','))
+    ];
+    const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'backtest-trades.csv';
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
   const maxDays = windows.length ? Math.max(...windows) : 0;
   const coinCount = scope === 'universe' ? universe.length : 1;
   const heavy = scope === 'universe' && timeframes.includes('1m') && maxDays > 7;
   const canRun = !busy && !isRunning && timeframes.length > 0 && strategyIds.length > 0 && windows.length > 0 && (scope === 'universe' || symbol.trim() !== '') && !heavy;
   const estimate = timeframes.length && windows.length ? estimateBacktest(coinCount, timeframes, maxDays) : null;
-  const rows = job?.result?.rows ?? null;
-  const periodLabel = (days: number) => BACKTEST_PERIODS.find(item => item.days === days)?.label ?? `${days} days`;
 
   return <section className="panel backtest-panel">
     <div className="section-title"><h2>Strategy Backtest</h2><p>Spot only. Ranked by return: full capital per trade, compounding trade by trade. Fees and slippage included.</p></div>
@@ -4020,32 +4104,22 @@ function BacktestPanel() {
     {job?.status === 'error' && <p className="notifications-clear-error" role="alert">{job.error}</p>}
     {job?.result && <p className="backtest-note">{job.status === 'done' ? 'Final results' : 'Partial results, still running'} · Coins used: {job.result.coins.length}{job.result.failedCoins ? ` · skipped (no data): ${job.result.failedCoins}` : ''}</p>}
     {rows && rows.length > 0 && <BacktestTopCards row={rows[0]} />}
-    {rows && rows.length > 0 && <table className="backtest-table backtest-compare">
-      <thead><tr><th>Strategy</th><th>Trades</th><th>Avg duration</th><th>Net (from 100 USDT)</th></tr></thead>
-      <tbody>{rows.map(row => {
-        const key = rowKey(row);
-        const open = openKey === key;
-        return <React.Fragment key={key}>
-          <tr className={`backtest-row-clickable${open ? ' open' : ''}`} onClick={() => openTrades(row)}>
-            <td><strong>{row.strategyName}</strong><small className="backtest-row-sub">{`${row.timeframe} · ${BACKTEST_PERIODS.find(item => item.days === row.days)?.label ?? row.days}`}</small></td>
-            <td>{row.trades}</td>
-            <td>{row.trades ? backtestDuration(row.avgBars * BACKTEST_STEP_MS[row.timeframe]) : '-'}</td>
-            <td className={row.returnPct >= 0 ? 'good' : 'bad'}>{`${backtestUsd(row.returnPct)} · ${backtestPct(row.returnPct)}`}</td>
-          </tr>
-          {open && <tr className="backtest-detail-row"><td colSpan={4}>
-            <BacktestTradesDetail
-              title={`${row.strategyName} · ${row.timeframe} · ${BACKTEST_PERIODS.find(item => item.days === row.days)?.label ?? row.days}`}
-              trades={tradeState.trades}
-              total={tradeState.total}
-              loading={tradeState.loading}
-              error={tradeState.error}
-              stepMs={BACKTEST_STEP_MS[row.timeframe]}
-              onClose={() => setOpenKey(null)}
-            />
-          </td></tr>}
-        </React.Fragment>;
-      })}</tbody>
-    </table>}
+    {job?.status === 'done' && selectedRow && <BacktestTradesDetail
+      selector={<LedgerOptionDropdown<string>
+        label="Showing trades for"
+        value={rowKey(selectedRow)}
+        options={(rows ?? []).map(row => ({ value: rowKey(row), label: `${row.strategyName} · ${row.timeframe} · ${periodLabel(row.days)}` }))}
+        onChange={setSelectedKey}
+      />}
+      trades={tradeState.trades}
+      total={tradeState.total}
+      loading={tradeState.loading}
+      error={tradeState.error}
+      stepMs={BACKTEST_STEP_MS[selectedRow.timeframe]}
+      onChart={setChartTrade}
+      onExport={exportCsv}
+    />}
+    {chartTrade && selectedRow && <BacktestTradeChart trade={chartTrade} timeframe={selectedRow.timeframe} onClose={() => setChartTrade(null)} />}
   </section>;
 }
 

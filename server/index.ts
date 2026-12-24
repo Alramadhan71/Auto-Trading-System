@@ -9400,7 +9400,7 @@ type BacktestJob = {
 };
 
 const backtestJobs = new Map<string, BacktestJob>();
-type BacktestTradeRow = { symbol: string; entryTime: number; exitTime: number; entry: number; exit: number; exitReason: string; bars: number; netPct: number; capital: number };
+type BacktestTradeRow = { symbol: string; entryTime: number; exitTime: number; entry: number; exit: number; stop: number; target: number; exitReason: string; bars: number; netPct: number; capital: number };
 // Trade details per job, kept in memory. Key: strategyId|timeframe|days.
 const backtestTradeDetails = new Map<string, Map<string, { total: number; trades: BacktestTradeRow[] }>>();
 let backtestQueue: Promise<void> = Promise.resolve();
@@ -9486,7 +9486,7 @@ async function runBacktestJob(job: BacktestJob, request: BacktestJobRequest) {
           const from = startedAt - days * DAY_MS;
           const picked = sequentialReturn(pool.filter(trade => trade.entryTime >= from));
           rows.push({ strategyId: strategy.id, strategyName: strategy.name, timeframe, days, returnPct: picked.returnPct, trades: picked.trades, avgBars: picked.avgBars });
-          const detailRows = picked.taken.slice(0, 500).map(trade => ({ symbol: trade.symbol, entryTime: trade.entryTime, exitTime: trade.exitTime, entry: trade.entry, exit: trade.exit, exitReason: trade.exitReason, bars: trade.bars, netPct: trade.netPct, capital: trade.capital }));
+          const detailRows = picked.taken.slice(0, 500).map(trade => ({ symbol: trade.symbol, entryTime: trade.entryTime, exitTime: trade.exitTime, entry: trade.entry, exit: trade.exit, stop: trade.stop, target: trade.target, exitReason: trade.exitReason, bars: trade.bars, netPct: trade.netPct, capital: trade.capital }));
           details.set(`${strategy.id}|${timeframe}|${days}`, { total: picked.taken.length, trades: detailRows });
         }
         job.progress = Math.round(((t + 0.3 + 0.7 * (s + 1) / chosen.length) / request.timeframes.length) * 100);
@@ -9550,6 +9550,28 @@ app.post('/api/backtest/jobs', requireAuth, (req, res) => {
   res.status(202).json({ ok: true, jobId: id });
 });
 
+// Candles for one trade's chart: the trade window plus some bars before and after it.
+app.get('/api/backtest/trade-candles', requireAuth, async (req, res) => {
+  try {
+    const symbol = String(req.query.symbol ?? '').toUpperCase();
+    const timeframe = BACKTEST_TIMEFRAMES.find(item => item === req.query.timeframe);
+    const entryTime = Number(req.query.entryTime);
+    const exitTime = Number(req.query.exitTime);
+    if (!BACKTEST_SYMBOL_PATTERN.test(symbol) || !timeframe || !Number.isFinite(entryTime) || !Number.isFinite(exitTime) || exitTime < entryTime) {
+      res.status(400).json({ ok: false, message: 'Invalid chart request.' });
+      return;
+    }
+    const step = BACKTEST_STEP_MS[timeframe] ?? 60_000;
+    const from = entryTime - 40 * step;
+    const to = exitTime + 10 * step;
+    const days = Math.min(730, Math.ceil((Date.now() - from) / DAY_MS) + 1);
+    const candles = await loadBacktestCandles('spot', symbol, timeframe, days);
+    const window = candles.filter(candle => candle.openTime >= from && candle.openTime <= to).slice(-400);
+    res.json({ ok: true, candles: window.map(candle => ({ time: Math.floor(candle.openTime / 1000), open: candle.open, high: candle.high, low: candle.low, close: candle.close })) });
+  } catch {
+    res.status(502).json({ ok: false, message: 'Could not load candles for this trade.' });
+  }
+});
 app.get('/api/backtest/jobs/:id/trades', requireAuth, (req, res) => {
   const details = backtestTradeDetails.get(String(req.params.id));
   const key = `${String(req.query.strategyId ?? '')}|${String(req.query.timeframe ?? '')}|${String(req.query.days ?? '')}`;
