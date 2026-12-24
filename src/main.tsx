@@ -4307,6 +4307,7 @@ function AutoTradePage({
   });
   const [allocationMethod, setAllocationMethod] = useState<'equal' | 'risk'>('equal');
   const [maxStrategyExposure, setMaxStrategyExposure] = useState(() => readAutoTradeSetting('autoTrade.maxStrategyExposure', '40'));
+  const [liveRulesMenu, setLiveRulesMenu] = useState<'market' | 'strategy' | 'positions' | 'risk'>('market');
   const [liveStrategyScope, setLiveStrategyScope] = useState<'all' | 'single'>('all');
   const [liveStrategyId, setLiveStrategyId] = useState('');
   const [liveCoinScope, setLiveCoinScope] = useState<'all' | 'single'>('all');
@@ -6194,6 +6195,7 @@ function AutoTradePage({
     ? executionWorkspaceTabs
     : executionWorkspaceTabs.filter(tab => tab.id !== 'users');
   const publicStrategies = strategies;
+  const allPublicStrategiesActive = publicStrategies.length > 0 && publicStrategies.every(strategy => selected.has(strategy.id));
   const selectExecutionTab = (tabId: 'portfolio' | 'strategies' | 'users' | 'settings') => {
     setAnalysisView(null);
     setAdminWorkspaceTab(tabId);
@@ -6885,8 +6887,15 @@ function AutoTradePage({
               </div>
             </div>
             <>
-            <div className="live-rules-panel-grid">
-              <div className="venue-switch-panel live-rules-panel-card live-venue-direction-card">
+            <div className="live-rules-layout">
+              <nav className="live-rules-menu" aria-label="Auto-trade settings sections">
+                <button type="button" className={liveRulesMenu === 'market' ? 'active' : ''} onClick={() => setLiveRulesMenu('market')}><strong>Market</strong><small>Venue, direction, close</small></button>
+                <button type="button" className={liveRulesMenu === 'strategy' ? 'active' : ''} onClick={() => setLiveRulesMenu('strategy')}><strong>Strategy</strong><small>Strategy and coin scope</small></button>
+                <button type="button" className={liveRulesMenu === 'positions' ? 'active' : ''} onClick={() => setLiveRulesMenu('positions')}><strong>Positions</strong><small>Open limit and sizing</small></button>
+                <button type="button" className={liveRulesMenu === 'risk' ? 'active' : ''} onClick={() => setLiveRulesMenu('risk')}><strong>Risk</strong><small>Daily loss protection</small></button>
+              </nav>
+              <div className="live-rules-panel-grid">
+              <div className={`venue-switch-panel live-rules-panel-card live-venue-direction-card ${liveRulesMenu === 'market' ? '' : 'rules-hidden'}`}>
                 <div className="venue-switch-head">
                   <strong>Market</strong>
                 </div>
@@ -6918,7 +6927,7 @@ function AutoTradePage({
                   {venueMode === 'both' && <small className="selection-footnote">Spot LONG buys and Futures signals can pass together.</small>}
                 </div>
               </div>
-              {venueMode !== 'spot' && <div className="selection-control-card live-rules-panel-card live-futures-direction-card">
+              {venueMode !== 'spot' && <div className={`selection-control-card live-rules-panel-card live-futures-direction-card ${liveRulesMenu === 'market' ? '' : 'rules-hidden'}`}>
                 <span className="field-label-inline"><FieldHint label="Position Side" hint="Choose which futures signals are allowed to become real Binance orders." /><small className="field-priority">Futures</small></span>
                 <div className="selection-pill-row">
                   {([
@@ -6942,7 +6951,7 @@ function AutoTradePage({
                       : 'LONG futures signals will be rejected by Allowed Direction.'}
                 </small>
               </div>}
-              <div className="selection-control-card live-rules-panel-card">
+              <div className={`selection-control-card live-rules-panel-card ${liveRulesMenu === 'market' ? '' : 'rules-hidden'}`}>
                 {venueMode === 'spot' && <button
                   type="button"
                   className="danger-action-button"
@@ -6968,7 +6977,7 @@ function AutoTradePage({
                   Close All Spot + Futures
                 </button>}
               </div>
-              <div className="selection-control-card live-rules-panel-card">
+              <div className={`selection-control-card live-rules-panel-card ${liveRulesMenu === 'strategy' ? '' : 'rules-hidden'}`}>
                 <LedgerOptionDropdown<string>
                   label="Strategy"
                   value={liveStrategyScope === 'single' ? liveStrategyId : 'all'}
@@ -6980,7 +6989,7 @@ function AutoTradePage({
                   }}
                 />
               </div>
-              <div className="selection-control-card live-rules-panel-card">
+              <div className={`selection-control-card live-rules-panel-card ${liveRulesMenu === 'strategy' ? '' : 'rules-hidden'}`}>
                 <LedgerOptionDropdown<'single' | 'all'>
                   label="Coins"
                   value={liveCoinScope}
@@ -6989,7 +6998,7 @@ function AutoTradePage({
                 />
                 {liveCoinScope === 'single' && <BacktestSymbolPicker value={liveCoin} options={liveCoinOptions} onChange={setLiveCoin} />}
               </div>
-              <div className="selection-control-card live-rules-panel-card live-rule-wide">
+              <div className={`selection-control-card live-rules-panel-card live-rule-wide ${liveRulesMenu === 'positions' ? '' : 'rules-hidden'}`}>
                 <span className="field-label-inline"><FieldHint label="Max Open Positions" hint="Unlimited bypasses the limit. Custom keeps a fixed maximum number of concurrent accepted trades." /><small className="field-priority">Core</small></span>
                 <div className="selection-pill-row">
                   <button type="button" className={openTradeLimitUnlimited ? 'active' : ''} onClick={() => setMaxTrades('999')}>Unlimited</button>
@@ -7010,7 +7019,7 @@ function AutoTradePage({
                   />
                 </label>}
               </div>
-              <div className="selection-control-card live-rules-panel-card">
+              <div className={`selection-control-card live-rules-panel-card ${liveRulesMenu === 'risk' ? '' : 'rules-hidden'}`}>
                 <span className="field-label-inline"><FieldHint label="Daily Loss Limit %" hint="Once accepted trades for today hit the loss limit, the server stops taking more trades." /><small className="field-priority">Safety</small></span>
                 <div className="selection-pill-row">
                   <button type="button" className={!dailyLossUsesCustom ? 'active' : ''} onClick={() => setDailyLoss('3')}>3%</button>
@@ -7031,7 +7040,7 @@ function AutoTradePage({
                   />
                 </label>}
               </div>
-              <div className="selection-control-card live-rules-panel-card live-rule-locked">
+              <div className={`selection-control-card live-rules-panel-card live-rule-locked ${liveRulesMenu === 'positions' ? '' : 'rules-hidden'}`}>
                 <span className="field-label-inline"><FieldHint label="Position Sizing" hint="Live allocation is locked to equal split so accepted trades are sized consistently." /><small className="field-priority">Core</small></span>
                 <div className="selection-pill-row">
                   <button type="button" className="active" disabled>Equal Split</button>
@@ -7051,6 +7060,7 @@ function AutoTradePage({
                   </div>
                 </div>
               </div>}
+            </div>
             </div>
             <div className="shadow-rule-actions live-rules-actions">
               {rulesSaveMessage && <small className="admin-credential-message good">{rulesSaveMessage}</small>}
@@ -7233,23 +7243,9 @@ function AutoTradePage({
                 <strong>Strategies</strong>
               </div>
               <div className="public-card-actions">
-                <button type="button" onClick={() => toggleAllPublicStrategies(true)}>Enable All</button>
-                <button type="button" className="ghost" onClick={() => toggleAllPublicStrategies(false)}>Disable All</button>
-              </div>
-            </div>
-            <div className="public-strategy-tools">
-              <div className="access-filter-pills">
-                {([
-                  ['spot', 'Spot'],
-                  ['futures', 'Futures']
-                ] as const).map(([value, label]) => <button key={value} className={marketScopeButtonActive(strategyMarketScope, value) ? 'active' : ''} onClick={() => toggleStrategyMarketScope(value)}>
-                  {label}
-                </button>)}
-              </div>
-              <div className="access-filter-pills">
-                {allTimeframes.map(timeframe => <button key={timeframe} className={timeframes.has(timeframe) ? 'active' : ''} onClick={() => toggleAdminTimeframe(timeframe)}>
-                  {timeframe}
-                </button>)}
+                <button type="button" className={allPublicStrategiesActive ? 'ghost' : ''} onClick={() => toggleAllPublicStrategies(!allPublicStrategiesActive)}>
+                  {allPublicStrategiesActive ? 'Disable all' : 'Enable all'}
+                </button>
               </div>
             </div>
             <div className="public-strategy-grid">

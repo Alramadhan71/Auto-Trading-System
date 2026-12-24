@@ -24595,3 +24595,124 @@ body,
 .sim-card-stats { padding-top: 4px; }
 .sim-card-stats div { padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--panel-strong) 60%, #000 40%); border: 1px solid var(--border); }
 .sim-card-foot { border-top: 0; padding-top: 0; font-size: 12px; }
+
+/* =====================================================================
+   Round 2 redesign: side menu, Trade History tiles, Spot Overview, Strategies tiles, channel toggle
+   ===================================================================== */
+
+/* ---- Auto-Trade Settings: side menu (Leverage & Margin stays visible) ---- */
+.live-rules-layout { display: grid; grid-template-columns: 230px minmax(0, 1fr); gap: 18px; align-items: start; }
+.live-rules-menu {
+  position: sticky; top: 16px; display: grid; gap: 6px; padding: 8px; border-radius: 16px;
+  border: 1px solid var(--border); background: var(--panel-strong);
+}
+.live-rules-menu button {
+  display: grid; gap: 3px; text-align: start; padding: 12px 14px; border: 0; border-radius: 12px;
+  background: transparent; color: inherit; cursor: pointer; transition: background 0.15s, color 0.15s;
+}
+.live-rules-menu button strong { font-size: 14px; font-weight: 800; }
+.live-rules-menu button small { font-size: 11px; color: var(--soft-text); opacity: 0.9; }
+.live-rules-menu button:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.live-rules-menu button.active { background: var(--accent); color: #fff; }
+.live-rules-menu button.active small { color: #fff; opacity: 0.85; }
+.rules-hidden { display: none !important; }
+@media (max-width: 900px) {
+  .live-rules-layout { grid-template-columns: minmax(0, 1fr); }
+  .live-rules-menu { position: static; grid-auto-flow: column; grid-auto-columns: minmax(150px, 1fr); overflow-x: auto; }
+}
+
+/* ---- Trade History tiles: same look as Demo Trading backtest cards ---- */
+.portfolio-ledger-section .trade-extreme-card {
+  display: grid; gap: 4px; min-height: 0; padding: 12px; align-content: start;
+  border: 1px solid var(--border); border-radius: 12px; background: var(--panel-strong);
+}
+.portfolio-ledger-section .trade-extreme-card span { font-size: 12px; color: var(--soft-text); }
+.portfolio-ledger-section .trade-extreme-card strong { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.portfolio-ledger-section .trade-extreme-card small { font-size: 12px; color: var(--soft-text); opacity: 0.9; }
+.portfolio-ledger-section .trade-extreme-card b.good, .portfolio-ledger-section .trade-extreme-card strong.good { color: var(--success); }
+.portfolio-ledger-section .trade-extreme-card b.bad, .portfolio-ledger-section .trade-extreme-card strong.bad { color: var(--danger); }
+.portfolio-ledger-section .trade-extremes-row { gap: 10px; }
+
+/* ---- Spot & Futures Overview: same design as Demo Overview cards ---- */
+.workspace-summary-panel .portfolio-card-head { padding-bottom: 14px; }
+.workspace-summary-panel .portfolio-card-head strong { font-size: 20px; font-weight: 800; }
+.workspace-summary-panel .trade-extremes-row-top {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 16px;
+}
+.workspace-summary-panel .trade-extreme-card {
+  display: grid; gap: 10px; align-content: start; min-height: 150px; padding: 20px; border-radius: 18px;
+  border: 1px solid var(--border);
+  background: linear-gradient(165deg, color-mix(in srgb, var(--accent) 9%, var(--panel-strong)), var(--panel-strong) 55%);
+  transition: border-color 0.18s, transform 0.18s;
+}
+.workspace-summary-panel .trade-extreme-card:hover { transform: translateY(-1px); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.workspace-summary-panel .trade-extreme-card span { font-size: 11px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--soft-text); }
+.workspace-summary-panel .trade-extreme-card strong { font-size: 30px; font-weight: 800; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.workspace-summary-panel .trade-extreme-card strong.good { color: var(--success); }
+.workspace-summary-panel .trade-extreme-card strong.bad { color: var(--danger); }
+.workspace-summary-panel .trade-extreme-card small { font-size: 12px; color: var(--soft-text); line-height: 1.5; }
+
+/* ---- Strategies: tiles, one Enable/Disable button ---- */
+.public-ops-panel .public-strategies-head .public-card-actions button {
+  height: 40px; padding: 0 18px; border-radius: 10px; font-weight: 800; cursor: pointer;
+  border: 1px solid color-mix(in srgb, var(--accent) 60%, transparent); background: var(--accent); color: #fff;
+  transition: filter 0.15s, transform 0.1s;
+}
+.public-ops-panel .public-strategies-head .public-card-actions button:hover { filter: brightness(1.08); }
+.public-ops-panel .public-strategies-head .public-card-actions button:active { transform: scale(0.98); }
+.public-ops-panel .public-strategies-head .public-card-actions button.ghost { background: transparent; color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
+.public-ops-panel .public-strategy-card {
+  position: relative; display: grid; gap: 10px; padding: 18px; text-align: start; cursor: pointer;
+  border-radius: 16px; border: 1px solid var(--border); background: var(--panel-strong); color: inherit;
+  transition: border-color 0.18s, transform 0.18s, background 0.18s;
+}
+.public-ops-panel .public-strategy-card:hover { transform: translateY(-1px); border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.public-ops-panel .public-strategy-card strong { font-size: 17px; font-weight: 800; padding-inline-end: 64px; }
+.public-ops-panel .public-strategy-card small { font-size: 12px; color: var(--soft-text); }
+.public-ops-panel .public-strategy-card small.good { color: var(--success); font-weight: 700; }
+.public-ops-panel .public-strategy-card small.bad { color: var(--danger); font-weight: 700; }
+.public-ops-panel .public-strategy-card b {
+  position: absolute; top: 16px; inset-inline-end: 16px; font-size: 11px; font-weight: 800; letter-spacing: 0.06em;
+  padding: 4px 10px; border-radius: 999px; border: 1px solid var(--border); color: var(--soft-text);
+}
+.public-ops-panel .public-strategy-card.active { border-color: color-mix(in srgb, var(--success) 50%, var(--border)); background: linear-gradient(165deg, color-mix(in srgb, var(--success) 9%, var(--panel-strong)), var(--panel-strong) 60%); }
+.public-ops-panel .public-strategy-card.active b { color: var(--success); border-color: color-mix(in srgb, var(--success) 55%, transparent); }
+
+/* ---- Signal Channel: ON/OFF as a switch ---- */
+.public-ops-panel .public-broadcast-card .public-card-actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.public-ops-panel .public-broadcast-card .public-card-actions > button:first-child {
+  position: relative; min-width: 96px; height: 40px; padding: 0 16px 0 44px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--border); background: color-mix(in srgb, var(--panel-strong) 60%, #000 40%); color: var(--soft-text); font-weight: 800; letter-spacing: 0.06em; text-align: start;
+}
+.public-ops-panel .public-broadcast-card .public-card-actions > button:first-child::before {
+  content: ''; position: absolute; top: 50%; inset-inline-start: 6px; width: 26px; height: 26px; margin-top: -13px; border-radius: 50%;
+  background: var(--soft-text); transition: inset-inline-start 0.18s, background 0.18s;
+}
+.public-ops-panel .public-broadcast-card .public-card-actions > button:first-child.active {
+  background: color-mix(in srgb, var(--success) 22%, transparent); border-color: color-mix(in srgb, var(--success) 60%, transparent); color: var(--success);
+}
+.public-ops-panel .public-broadcast-card .public-card-actions > button:first-child.active::before {
+  background: var(--success); inset-inline-start: calc(100% - 32px);
+}
+
+/* ---- Round 2 fixes ---- */
+.live-rules-menu button strong { color: var(--brand-text, inherit); }
+.live-rules-menu button small { color: var(--soft-text); }
+.live-rules-menu button.active strong, .live-rules-menu button.active small { color: #fff; }
+.public-ops-panel .public-strategy-card { grid-template-columns: minmax(0, 1fr) auto; justify-items: start; align-items: center; }
+.public-ops-panel .public-strategy-card strong { grid-column: 1; grid-row: 1; padding-inline-end: 0; }
+.public-ops-panel .public-strategy-card b { position: static; grid-column: 2; grid-row: 1; justify-self: end; }
+.public-ops-panel .public-strategy-card small { grid-column: 1 / -1; }
+.public-ops-panel .public-broadcast-card .public-card-actions > button:first-child { padding: 0 44px 0 16px; }
+.public-ops-panel .public-broadcast-card .public-card-actions > button:first-child::before { inset-inline-start: 6px; }
+.public-ops-panel .public-broadcast-card .public-card-actions > button:first-child.active { padding: 0 16px 0 44px; }
+.public-ops-panel .public-broadcast-card .public-card-actions > button:first-child.active::before { inset-inline-start: calc(100% - 32px); }
+
+/* ---- Round 2 fixes (part 2) ---- */
+.public-ops-panel .public-broadcast-card .public-card-actions > button:first-child { padding: 0 16px 0 44px; }
+.public-ops-panel .public-broadcast-card .public-card-actions > button:first-child.active { padding: 0 44px 0 16px; }
+.public-ops-panel .public-strategy-card { display: grid; grid-template-columns: 1fr auto; align-items: center; text-align: left; }
+.public-ops-panel .public-strategy-card > strong { grid-column: 1; grid-row: 1; }
+.public-ops-panel .public-strategy-card > b { grid-column: 2; grid-row: 1; justify-self: end; }
+.public-ops-panel .public-strategy-card > small:nth-of-type(1) { grid-column: 1; grid-row: 2; }
+.public-ops-panel .public-strategy-card > small:nth-of-type(2) { grid-column: 2; grid-row: 2; justify-self: end; }
