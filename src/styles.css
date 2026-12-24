@@ -24401,3 +24401,11 @@ body,
 .backtest-chart-legend .legend-entry { color: var(--accent); font-weight: 800; }
 .backtest-chart-legend .legend-profit { color: var(--success); font-weight: 800; }
 .backtest-chart-legend .legend-loss { color: var(--danger); font-weight: 800; }
+
+/* Demo: portfolio growth card */
+.backtest-equity-card { display: grid; gap: 8px; padding: 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--panel-strong); }
+.backtest-equity-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--text); }
+.backtest-equity-head span { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.backtest-equity-head span.good { color: var(--success); }
+.backtest-equity-head span.bad { color: var(--danger); }
+.backtest-equity-body { width: 100%; height: 260px; }

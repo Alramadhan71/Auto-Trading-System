@@ -3,7 +3,7 @@ import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'r
 import { createRoot } from 'react-dom/client';
 import { Activity, AlertCircle, ArrowDownRight, ArrowUpRight, BarChart3, Bell, Bot, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, ChevronUp, ExternalLink, Eye, EyeOff, Flame, FlaskConical, Gauge, Globe2, Home, KeyRound, Landmark, LogIn, LogOut, Moon, Newspaper, Search, Send, ShieldAlert, Sparkles, Sun, Target, TrendingUp, UserCog, Users, Wallet } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { CandlestickSeries, createChart, createSeriesMarkers, LineStyle, type CandlestickData, type IChartApi, type ISeriesApi, type UTCTimestamp } from 'lightweight-charts';
+import { AreaSeries, CandlestickSeries, createChart, createSeriesMarkers, LineStyle, type CandlestickData, type IChartApi, type ISeriesApi, type UTCTimestamp } from 'lightweight-charts';
 import './styles.css';
 
 type Risk = 'medium' | 'high';
@@ -957,7 +957,7 @@ function App() {
         if (!response.user) return;
         setActiveMarketFamily(current => current ?? 'crypto');
         setAutoTradePortalView(getAuthenticatedPortalView(response.user));
-        setPage('dashboard');
+        setPage('auto-trade');
       })
       .catch(() => setAppSessionUser(null));
   }, []);
@@ -1374,7 +1374,7 @@ function App() {
     if (!activeMarketFamily) setActiveMarketFamily('crypto');
     setAppSessionUser(user);
     setAutoTradePortalView(getAuthenticatedPortalView(user));
-    setPage('dashboard');
+    setPage('auto-trade');
   };
 
   const returnToMarketPicker = () => {
@@ -1490,13 +1490,6 @@ function App() {
           openSymbolChart={openSymbolChart}
         />}
         {page === 'dashboard' && hasWorkspaceSession && <DashboardPage
-          stats={deferredStats}
-          signals={deferredSignals}
-          tickers={tickers}
-          futuresTickers={futuresTickers}
-          notifications={deferredNotifications}
-          selected={selected}
-          dashboard={dashboard}
           activeName={appSessionUser?.username || appSessionUser?.name || 'Trader'}
           roleLabel={appSessionUser?.role === 'admin' ? 'Admin' : 'User'}
           marketLabel={marketLabel}
@@ -3728,19 +3721,20 @@ function BacktestCoinsPicker({ coins }: { coins: string[] }) {
   </div>;
 }
 
-function BacktestTopCards({ row }: { row: BacktestRow }) {
+function BacktestTopCards({ row, base = 100 }: { row: BacktestRow; base?: number }) {
   const periodText = BACKTEST_PERIODS.find(item => item.days === row.days)?.label ?? `${row.days} days`;
+  const gainUsdt = base * row.returnPct / 100;
   return <div className="backtest-result">
     <div className="backtest-cards">
       <article><span>Trades</span><strong>{row.trades}</strong></article>
       <article><span>Avg duration</span><strong>{row.trades ? backtestDuration(row.avgBars * BACKTEST_STEP_MS[row.timeframe]) : '-'}</strong></article>
-      <article><span>Net result (from 100 USDT)</span><strong className={row.returnPct >= 0 ? 'good' : 'bad'}>{`${backtestUsd(row.returnPct)} · ${backtestPct(row.returnPct)}`}</strong></article>
-      <article><span>Total capital (from 100 USDT)</span><strong className={row.returnPct >= 0 ? 'good' : 'bad'}>{`${(100 + row.returnPct).toFixed(2)} USDT`}</strong></article>
+      <article><span>{`Net result (from ${base} USDT)`}</span><strong className={row.returnPct >= 0 ? 'good' : 'bad'}>{`${gainUsdt >= 0 ? '+' : ''}${gainUsdt.toFixed(2)} USDT · ${backtestPct(row.returnPct)}`}</strong></article>
+      <article><span>{`Total capital (from ${base} USDT)`}</span><strong className={row.returnPct >= 0 ? 'good' : 'bad'}>{`${(base + gainUsdt).toFixed(2)} USDT`}</strong></article>
     </div>
     <p className="backtest-note">{`Selected result: ${row.strategyName} · ${row.timeframe} · ${periodText}`}</p>
   </div>;
 }
-function BacktestTradesDetail({ selector, trades, total, loading, error, stepMs, onChart, onChartAll, onExport }: { selector: React.ReactNode; trades: BacktestTradeView[]; total: number; loading: boolean; error: string; stepMs: number; onChart: (trade: BacktestTradeView) => void; onChartAll: () => void; onExport: (trades: BacktestTradeView[]) => void }) {
+function BacktestTradesDetail({ selector, trades, total, loading, error, stepMs, base, onChart, onChartAll, onExport }: { selector: React.ReactNode; trades: BacktestTradeView[]; total: number; loading: boolean; error: string; stepMs: number; base: number; onChart: (trade: BacktestTradeView) => void; onChartAll: () => void; onExport: (trades: BacktestTradeView[]) => void }) {
   const PAGE_SIZE = 25;
   const [page, setPage] = useState(0);
   const [sortKey, setSortKey] = useState<'entryTime' | 'bars' | 'netPct' | 'capital'>('entryTime');
@@ -3783,7 +3777,7 @@ function BacktestTradesDetail({ selector, trades, total, loading, error, stepMs,
             <td>{BACKTEST_REASON[trade.exitReason] ?? trade.exitReason}</td>
             <td>{backtestDuration(trade.bars * stepMs)}</td>
             <td className={trade.netPct >= 0 ? 'good' : 'bad'}>{backtestPct(trade.netPct)}</td>
-            <td>{trade.capital.toFixed(2)}</td>
+            <td>{(trade.capital * base / 100).toFixed(2)}</td>
             <td className="backtest-center"><button type="button" className="backtest-chart-btn" onClick={() => onChart(trade)}>Chart</button></td>
           </tr>)}</tbody>
         </table>
@@ -3867,14 +3861,14 @@ function BacktestChartModal({ trades, timeframe, focus, onClose }: { trades: Bac
             position: 'belowBar' as const,
             color: accent,
             shape: 'arrowUp' as const,
-            text: single ? `Entry ${fmtPrice(trade.entry)}` : ''
+            text: `Entry ${fmtPrice(trade.entry)}`
           },
           {
             time: candleAt(trade.exitTime),
             position: 'aboveBar' as const,
             color: trade.netPct >= 0 ? up : down,
             shape: 'arrowDown' as const,
-            text: single ? `${BACKTEST_REASON[trade.exitReason] ?? trade.exitReason} ${backtestPct(trade.netPct)}` : backtestPct(trade.netPct)
+            text: single ? `${BACKTEST_REASON[trade.exitReason] ?? trade.exitReason} ${fmtPrice(trade.exit)} ${backtestPct(trade.netPct)}` : `Exit ${fmtPrice(trade.exit)} ${backtestPct(trade.netPct)}`
           }
         ]).sort((a, b) => (a.time as number) - (b.time as number));
         createSeriesMarkers(series, markers);
@@ -3913,7 +3907,63 @@ function BacktestChartModal({ trades, timeframe, focus, onClose }: { trades: Bac
   </div>, document.body);
 }
 
-function BacktestPanel() {
+// Portfolio growth for the demo: balance after every closed trade, starting from the demo capital.
+function BacktestEquityChart({ trades, base, total }: { trades: BacktestTradeView[]; base: number; total: number }) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const sorted = useMemo(() => [...trades].sort((a, b) => a.exitTime - b.exitTime), [trades]);
+  const finalValue = sorted.length ? base * sorted[sorted.length - 1].capital / 100 : base;
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container || sorted.length === 0) return;
+    const cssVar = (name: string, fallback: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+    const border = cssVar('--border', '#334155');
+    const up = cssVar('--success', '#00b894');
+    const down = cssVar('--danger', '#ff4d5a');
+    const finalColor = finalValue >= base ? up : down;
+    const chart = createChart(container, {
+      width: container.clientWidth,
+      height: container.clientHeight,
+      layout: { background: { color: 'transparent' }, textColor: cssVar('--soft-text', '#d1d5db') },
+      grid: { vertLines: { visible: false }, horzLines: { color: colorMixFallback(border, '22') } },
+      rightPriceScale: { borderColor: colorMixFallback(border, '55') },
+      timeScale: { borderColor: colorMixFallback(border, '55'), timeVisible: true, secondsVisible: false },
+      crosshair: { mode: 0 }
+    });
+    const series = chart.addSeries(AreaSeries, {
+      lineColor: finalColor,
+      topColor: colorMixFallback(finalColor, '44'),
+      bottomColor: colorMixFallback(finalColor, '04'),
+      lineWidth: 2,
+      priceFormat: { type: 'price', precision: 2, minMove: 0.01 }
+    });
+    // One point per second, sorted by time. The first point is the starting capital at the first entry.
+    const points = new Map<number, number>();
+    points.set(Math.floor(sorted[0].entryTime / 1000), base);
+    for (const trade of sorted) points.set(Math.floor(trade.exitTime / 1000), base * trade.capital / 100);
+    series.setData([...points.entries()].sort((a, b) => a[0] - b[0]).map(([time, value]) => ({ time: time as UTCTimestamp, value })));
+    chart.timeScale().fitContent();
+    const resize = new ResizeObserver(entries => {
+      const rect = entries[0]?.contentRect;
+      if (rect) chart.applyOptions({ width: rect.width, height: rect.height });
+    });
+    resize.observe(container);
+    return () => {
+      resize.disconnect();
+      chart.remove();
+    };
+  }, [sorted, base, finalValue]);
+  const gain = finalValue - base;
+  return <div className="backtest-equity-card">
+    <div className="backtest-equity-head">
+      <strong>Portfolio growth</strong>
+      <span className={gain >= 0 ? 'good' : 'bad'}>{`${base.toFixed(2)} → ${finalValue.toFixed(2)} USDT (${gain >= 0 ? '+' : ''}${gain.toFixed(2)})`}</span>
+    </div>
+    <div className="backtest-equity-body" ref={containerRef} />
+    {total > trades.length && <p className="backtest-note">{`Curve uses the first ${trades.length} of ${total} trades.`}</p>}
+  </div>;
+}
+
+function BacktestPanel({ mode = 'backtest' }: { mode?: 'backtest' | 'demo' }) {
   const [strategies, setStrategies] = useState<{ id: string; name: string }[]>([]);
   const [universe, setUniverse] = useState<string[]>([]);
   const [catalog, setCatalog] = useState<string[]>([]);
@@ -3922,6 +3972,10 @@ function BacktestPanel() {
   const [timeframes, setTimeframes] = useState<BacktestTimeframe[]>(['1m']);
   const [strategyIds, setStrategyIds] = useState<string[]>([]);
   const [windows, setWindows] = useState<number[]>([1]);
+  // Demo mode uses virtual capital; the backtest keeps its 100 USDT base.
+  const isDemo = mode === 'demo';
+  const [demoCapital, setDemoCapital] = useState(1000);
+  const base = isDemo ? demoCapital : 100;
   const [job, setJob] = useState<BacktestJobView | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -4010,7 +4064,7 @@ function BacktestPanel() {
     const stepMs = selectedRow ? BACKTEST_STEP_MS[selectedRow.timeframe] : 60_000;
     const lines = [
       'Coin,Entry time,Exit time,Entry,Exit,Exit reason,Duration (min),Net %,Capital (USDT)',
-      ...list.map(trade => [trade.symbol, backtestDate(trade.entryTime), backtestDate(trade.exitTime), trade.entry, trade.exit, BACKTEST_REASON[trade.exitReason] ?? trade.exitReason, Math.round(trade.bars * stepMs / 60000), trade.netPct.toFixed(4), trade.capital.toFixed(4)].join(','))
+      ...list.map(trade => [trade.symbol, backtestDate(trade.entryTime), backtestDate(trade.exitTime), trade.entry, trade.exit, BACKTEST_REASON[trade.exitReason] ?? trade.exitReason, Math.round(trade.bars * stepMs / 60000), trade.netPct.toFixed(4), (trade.capital * base / 100).toFixed(4)].join(','))
     ];
     const url = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }));
     const link = document.createElement('a');
@@ -4027,7 +4081,9 @@ function BacktestPanel() {
   const estimate = timeframes.length && windows.length ? estimateBacktest(coinCount, timeframes, maxDays) : null;
 
   return <section className="panel backtest-panel">
-    <div className="section-title"><h2>Strategy Backtest</h2><p>Spot only. Ranked by return: full capital per trade, compounding trade by trade. Fees and slippage included.</p></div>
+    <div className="section-title">{isDemo
+      ? <><h2>Demo Trading</h2><p>Spot only. Real Binance prices with virtual capital: every trade uses the full balance, compounding trade by trade. Fees and slippage included.</p></>
+      : <><h2>Strategy Backtest</h2><p>Spot only. Ranked by return: full capital per trade, compounding trade by trade. Fees and slippage included.</p></>}</div>
     <div className="backtest-form">
       <LedgerOptionDropdown label="Coins" value={scope} options={[{ value: 'single', label: 'One coin' }, { value: 'universe', label: 'All 50 coins' }]} onChange={setScope} />
       {scope === 'single'
@@ -4036,17 +4092,22 @@ function BacktestPanel() {
       <BacktestMultiSelect<BacktestTimeframe> label="Timeframes" options={BACKTEST_TIMEFRAMES.map(item => ({ value: item, label: item }))} selected={timeframes} onChange={setTimeframes} allLabel="All timeframes" />
       <BacktestMultiSelect<string> label="Strategies" options={strategies.map(item => ({ value: item.id, label: item.name }))} selected={strategyIds} onChange={setStrategyIds} allLabel="All strategies" />
       <BacktestMultiSelect<number> label="Period" options={BACKTEST_PERIODS.map(item => ({ value: item.days, label: item.label }))} selected={windows} onChange={setWindows} allLabel="All periods" />
+      {isDemo && <label>
+        <span className="backtest-select-label">Demo capital (USDT)</span>
+        <input type="number" min={10} step={10} value={demoCapital} onChange={event => setDemoCapital(Math.max(10, Number(event.target.value) || 0))} />
+      </label>}
     </div>
     <div className="backtest-actions">
       <span className="backtest-estimate">{estimate ? `~${estimate.requests.toLocaleString('en-US')} requests · about ${estimate.seconds} s` : 'Choose at least one timeframe and one period'}</span>
-      <button type="button" className="backtest-btn" onClick={start} disabled={!canRun}>Run backtest</button>
+      <button type="button" className="backtest-btn" onClick={start} disabled={!canRun}>{isDemo ? 'Run demo' : 'Run backtest'}</button>
     </div>
-    {heavy && <p className="backtest-note backtest-warn">1m on all 50 coins supports 1 and 7 days only. Remove the 30-day period or the 1m timeframe.</p>}
+    {heavy && <p className="backtest-note backtest-warn">1m supports 1 and 7 days only. Remove the longer periods or the 1m timeframe.</p>}
     {error && <p className="notifications-clear-error" role="alert">{error}</p>}
     {isRunning && job && <div className="backtest-progress"><div style={{ width: `${job.progress}%` }} /><span>{`${job.message} · ${job.progress}%`}</span></div>}
     {job?.status === 'error' && <p className="notifications-clear-error" role="alert">{job.error}</p>}
     {job?.result && <p className="backtest-note">{job.status === 'done' ? 'Final results' : 'Partial results, still running'} · Coins used: {job.result.coins.length}{job.result.failedCoins ? ` · skipped (no data): ${job.result.failedCoins}` : ''}</p>}
-    {selectedRow && <BacktestTopCards row={selectedRow} />}
+    {selectedRow && <BacktestTopCards row={selectedRow} base={base} />}
+    {isDemo && tradeState.trades.length > 0 && <BacktestEquityChart trades={tradeState.trades} base={base} total={tradeState.total} />}
     {job?.status === 'done' && selectedRow && <BacktestTradesDetail
       selector={<LedgerOptionDropdown<string>
         label="Showing trades for"
@@ -4059,6 +4120,7 @@ function BacktestPanel() {
       loading={tradeState.loading}
       error={tradeState.error}
       stepMs={BACKTEST_STEP_MS[selectedRow.timeframe]}
+      base={base}
       onChart={trade => setChartState({ trades: [trade], focus: trade })}
       onChartAll={() => setChartState({ trades: tradeState.trades, focus: null })}
       onExport={exportCsv}
@@ -7787,13 +7849,6 @@ function AutoTradePage({
 }
 
 function DashboardPage({
-  stats,
-  signals,
-  tickers,
-  futuresTickers,
-  notifications,
-  selected,
-  dashboard,
   activeName,
   roleLabel,
   marketLabel,
@@ -7802,13 +7857,6 @@ function DashboardPage({
   onLogout,
   logoutBusy
 }: {
-  stats: Stat[];
-  signals: Signal[];
-  tickers: Map<string, Ticker>;
-  futuresTickers: Map<string, Ticker>;
-  notifications: Notification[];
-  selected: Set<string>;
-  dashboard: DashboardPayload;
   activeName: string;
   roleLabel: string;
   marketLabel: string;
@@ -7817,25 +7865,14 @@ function DashboardPage({
   onLogout: () => void;
   logoutBusy: boolean;
 }) {
-  const [commandRange, setCommandRange] = useState<PerformanceRange>('24h');
-  const [commandCustomFrom, setCommandCustomFrom] = useState(() => toDateInput(Date.now() - 7 * 24 * 60 * 60 * 1000));
-  const [commandCustomTo, setCommandCustomTo] = useState(() => toDateInput(Date.now()));
-  const [dashboardWorkspaceTab, setDashboardWorkspaceTab] = useState<'ledger' | 'compare' | 'options' | 'routing' | 'performance' | 'notifications'>('ledger');
-  const [activeSimulationLedgerId, setActiveSimulationLedgerId] = useState<SimulationLedgerId>('all-strategies');
-  const [dashboardSidebarOpen, setDashboardSidebarOpen] = useState({ profiles: true, analysis: true });
   const avatarEditor = useSidebarAvatarEditor();
-  const selectDashboardTab = (tab: typeof dashboardWorkspaceTab) => {
-    setDashboardWorkspaceTab(tab);
-    if (tab === 'ledger' || tab === 'compare' || tab === 'options' || tab === 'routing') setDashboardSidebarOpen(prev => ({ ...prev, profiles: true }));
-    if (tab === 'performance' || tab === 'notifications') setDashboardSidebarOpen(prev => ({ ...prev, analysis: true }));
-  };
   return <section className="auto-trade-page dashboard-execution-page">
     <div className="premium-workspace-grid">
-      <aside className="execution-sidebar" aria-label="Dashboard workspace navigation">
+      <aside className="execution-sidebar" aria-label="Demo trading navigation">
         <div className="execution-sidebar-brand">
           <div>
             <strong>Demo Trading</strong>
-            <span>Paper trading console</span>
+            <span>Spot · virtual capital</span>
           </div>
         </div>
         <div className="execution-sidebar-section">
@@ -7848,44 +7885,12 @@ function DashboardPage({
           <span>Workspace</span>
           <button type="button" className="execution-sidebar-main" onClick={onExecution}>
             <span className="execution-sidebar-icon" aria-hidden="true"><Gauge size={16} /></span>
-            <span className="execution-sidebar-copy"><strong>Spot &amp; Futures</strong></span>
+            <span className="execution-sidebar-copy"><strong>Spot Trading</strong></span>
           </button>
           <button type="button" className="execution-sidebar-main active">
-            <span className="execution-sidebar-icon" aria-hidden="true"><BarChart3 size={16} /></span>
-            <span className="execution-sidebar-copy"><strong>Demo Trading</strong></span>
-          </button>
-        </div>
-        <div className="execution-sidebar-section management-section">
-          <span>Demo Trading</span>
-        </div>
-        <div className={['ledger', 'compare', 'options', 'routing'].includes(dashboardWorkspaceTab) ? 'execution-sidebar-group active' : 'execution-sidebar-group'}>
-          <button
-            type="button"
-            className="execution-sidebar-main"
-            onClick={() => setDashboardSidebarOpen(prev => ({ ...prev, profiles: !prev.profiles }))}
-            aria-expanded={dashboardSidebarOpen.profiles}
-          >
             <span className="execution-sidebar-icon" aria-hidden="true"><FlaskConical size={16} /></span>
             <span className="execution-sidebar-copy"><strong>Demo Trading</strong></span>
-            <span className="execution-sidebar-chevron" aria-hidden="true">{dashboardSidebarOpen.profiles ? <ChevronUp size={14} /> : <ChevronDown size={14} />}</span>
           </button>
-          {dashboardSidebarOpen.profiles && <div className="execution-sidebar-subnav">
-            {simulationNavItems.map(item => <button
-              key={item.id}
-              type="button"
-              className={(item.id === 'compare' ? dashboardWorkspaceTab === 'compare' : dashboardWorkspaceTab === 'ledger' && activeSimulationLedgerId === item.id) ? 'active' : ''}
-              onClick={() => {
-                if (item.id === 'compare') {
-                  selectDashboardTab('compare');
-                  return;
-                }
-                setActiveSimulationLedgerId(item.id);
-                selectDashboardTab('ledger');
-              }}
-            >
-              {item.name}
-            </button>)}
-          </div>}
         </div>
         <div className="execution-sidebar-footer">
           <button type="button" className="execution-profile-button" onClick={() => avatarEditor.avatarInputRef.current?.click()}>
@@ -7913,153 +7918,8 @@ function DashboardPage({
             <h1>{`Ready for today, ${activeName}`}</h1>
           </div>
         </div>
-        <ScanProgressCard dashboard={dashboard} />
-        {dashboardWorkspaceTab === 'options' && <SimulationProfiles stats={stats} signals={signals} dashboard={dashboard} selected={selected} />}
-        {dashboardWorkspaceTab === 'routing' && <SignalRoutingPreview signals={signals} stats={stats} />}
-        {dashboardWorkspaceTab === 'compare' && <SimulationCompare signals={signals} stats={stats} tickers={tickers} futuresTickers={futuresTickers} />}
-        {(['ledger', 'performance', 'notifications'].includes(dashboardWorkspaceTab)) && <PerformanceChart
-          stats={stats}
-          signals={signals}
-          tickers={tickers}
-          futuresTickers={futuresTickers}
-          notifications={notifications}
-          commandRange={commandRange}
-          onCommandRangeChange={setCommandRange}
-          commandCustomFrom={commandCustomFrom}
-          commandCustomTo={commandCustomTo}
-          onCommandCustomFromChange={setCommandCustomFrom}
-          onCommandCustomToChange={setCommandCustomTo}
-          selected={selected}
-          dashboardView={dashboardWorkspaceTab as 'ledger' | 'performance' | 'notifications'}
-          simulationLedgerId={activeSimulationLedgerId}
-        />}
+        <BacktestPanel mode="demo" />
       </main>
-    </div>
-  </section>;
-}
-
-function ScanProgressCard({ dashboard }: { dashboard: DashboardPayload }) {
-  const scanProgress = dashboard.scanProgress ?? defaultScanProgress;
-  const scanPercent = Math.max(0, Math.min(100, scanProgress.percent ?? 0));
-  const scanStatusLabel = scanProgress.running
-    ? `${scanProgress.currentMarket ? scanProgress.currentMarket.toUpperCase() : 'SCAN'} ${scanProgress.currentTimeframe ?? ''}`.trim()
-    : scanProgress.completedAt ? 'Cycle Complete' : 'Waiting';
-  const scanDetail = scanProgress.running
-    ? `${scanProgress.completed.toLocaleString('en-US')} / ${scanProgress.total.toLocaleString('en-US')} checks`
-    : `${scanProgress.generated.toLocaleString('en-US')} generated last cycle`;
-  return <section className="dashboard-scan-top">
-    <article className="scan-progress-card">
-      <div className="scan-progress-head">
-        <Activity size={18} />
-        <span>Scanner</span>
-      </div>
-      <strong>{`${scanPercent}%`}</strong>
-      <div className="scan-progress-track"><i style={{ width: `${scanPercent}%` }} /></div>
-      <small>{`${scanStatusLabel} | ${scanDetail}`}</small>
-    </article>
-  </section>;
-}
-
-function SimulationProfiles({
-  stats,
-  signals,
-  dashboard,
-  selected
-}: {
-  stats: Stat[];
-  signals: Signal[];
-  dashboard: DashboardPayload;
-  selected: Set<string>;
-}) {
-  const activeStrategies = stats.filter(item => selected.has(item.strategyId)).length || dashboard.selectedStrategies || stats.length;
-  const closedSignals = signals.filter(signal => signal.status !== 'OPEN').length;
-  const profileCards = [
-    { name: 'Simple Rules', scope: 'All strategies', metric: signals.length, detail: `${activeStrategies} active feeds` },
-    { name: 'Strict Rules', scope: 'Filtered simulation', metric: closedSignals, detail: 'Risk review lane' },
-    { name: 'BTC / ETH Only', scope: 'Major pairs', metric: signals.filter(signal => ['BTCUSDT', 'ETHUSDT'].includes(signal.symbol)).length, detail: 'Liquidity lane' },
-    { name: 'Direction Bias', scope: 'Long / short option', metric: signals.filter(signal => signal.side === 'LONG').length, detail: `${signals.filter(signal => signal.side === 'SHORT').length} shorts tracked` }
-  ];
-  return <section id="simulation-profiles" className="dashboard-simulation-panel">
-    <div className="execution-workspace-title">
-      <div>
-        <span>Demo Trading</span>
-        <h2>Profile Options</h2>
-      </div>
-      <span className="nav-badge subtle">Demo gates</span>
-    </div>
-    <div className="dashboard-profile-grid">
-      {profileCards.map(profile => <article key={profile.name} className="dashboard-profile-card">
-        <div>
-          <span>{profile.scope}</span>
-          <strong>{profile.name}</strong>
-          <small>{profile.detail}</small>
-        </div>
-        <b>{profile.metric.toLocaleString('en-US')}</b>
-      </article>)}
-    </div>
-  </section>;
-}
-
-function SignalRoutingPreview({ signals, stats }: { signals: Signal[]; stats: Stat[] }) {
-  const recentSignals = signals.slice(0, 3);
-  return <section id="signal-routing" className="dashboard-simulation-panel">
-    <div className="execution-workspace-title">
-      <div>
-        <span>Routing</span>
-        <h2>Signal Flow</h2>
-      </div>
-      <span className="nav-badge subtle">{`${stats.length} strategies`}</span>
-    </div>
-    <div className="dashboard-routing-list">
-      {recentSignals.length ? recentSignals.map(signal => <article key={signal.id} className="dashboard-routing-row">
-        <div>
-          <strong>{signal.symbol}</strong>
-          <span>{`${signal.strategyName} | ${signal.side} | ${signal.timeframe}`}</span>
-        </div>
-        <div>
-          <span>Simple</span>
-          <span>Strict</span>
-          <span>BTC/ETH</span>
-          <span>Direction</span>
-        </div>
-      </article>) : <article className="dashboard-routing-empty">
-        <strong>No routed signals yet</strong>
-        <span>New signals will route through every simulation option here.</span>
-      </article>}
-    </div>
-  </section>;
-}
-
-function SimulationCompare({ signals, stats, tickers, futuresTickers }: { signals: Signal[]; stats: Stat[]; tickers: Map<string, Ticker>; futuresTickers: Map<string, Ticker> }) {
-  const strategyRiskMap = useMemo(() => new Map(stats.map(item => [item.strategyId, item.risk])), [stats]);
-  const experimentSummaries = useMemo(() => simulationExperiments.map(experiment => {
-    const rows = signals
-      .filter(signal => simulationExperimentSignalMatches(experiment.id, signal, strategyRiskMap))
-      .filter(signal => signal.ledgerSimulationStatus !== 'rejected' && signal.ledgerPnlEligible !== false)
-      .map(signal => {
-        const marketPrice = signal.status === 'OPEN'
-          ? (signal.market === 'futures' ? futuresTickers.get(signal.symbol)?.price : tickers.get(signal.symbol)?.price)
-          : signal.closePrice ?? (signal.status === 'WIN' ? signal.takeProfit : signal.status === 'LOSS' ? signal.stopLoss : undefined);
-        const grossPnl = getSignalPnl(signal, marketPrice);
-        const row = { ...signal, marketPrice, liveMarketPrice: marketPrice, exitPrice: marketPrice, label: formatTradeLabel(signal.id), pnl: grossPnl, grossPnl, pnlLabel: formatSignedPct(grossPnl) };
-        const pnl = getTradeRowNetPnlPct(row);
-        return { ...row, pnl, pnlLabel: formatSignedPct(pnl) };
-      });
-    return { experiment, rows, pnl: summarizeTradeRowPnl(rows) };
-  }), [futuresTickers, signals, strategyRiskMap, tickers]);
-  return <section className="simulation-compare-panel">
-    <div className="section-title compact dashboard-section-title"><h2>Performance</h2></div>
-    <div className="simulation-compare-grid">
-      {experimentSummaries.map(({ experiment, rows, pnl }) => <article key={experiment.id} className="trade-extreme-card simulation-compare-card">
-        <span>{experiment.name}</span>
-        <small>Net PnL</small>
-        <strong className={`simulation-net-pnl ${pnl.netPnl >= 0 ? 'good' : 'bad'}`}>{formatSignedPct(pnl.netPnl)}</strong>
-        <div>
-          <b>Open PnL</b><span className={pnl.openPnl >= 0 ? 'good' : 'bad'}>{formatSignedPct(pnl.openPnl)}</span>
-          <b>Closed PnL</b><span className={pnl.closedPnl >= 0 ? 'good' : 'bad'}>{formatSignedPct(pnl.closedPnl)}</span>
-          <b>Wins / Losses</b><span><i className="good">{rows.filter(row => row.status === 'WIN').length}</i> / <i className="bad">{rows.filter(row => row.status === 'LOSS').length}</i></span>
-        </div>
-      </article>)}
     </div>
   </section>;
 }
@@ -9958,4 +9818,95 @@ class RootErrorBoundary extends React.Component<{ children: React.ReactNode }, {
   }
 }
 
-createRoot(document.getElementById('root')!).render(<RootErrorBoundary><App /></RootErrorBoundary>);
+// Standalone page used by the server to take the Telegram chart screenshot (no login, no app chrome).
+type TelegramSnapshotData = {
+  ok: boolean;
+  spec: { tradeId: string; symbol: string; market: 'spot' | 'futures'; timeframe: string; side: 'LONG' | 'SHORT'; entry: number; takeProfit: number; stopLoss: number; openedAt: number; closedAt: number | null; closePrice: number | null; status: 'ENTRY' | 'WIN' | 'LOSS'; durationText: string; pnlText: string };
+  candles: { time: number; open: number; high: number; low: number; close: number }[];
+};
+
+function TelegramSnapshotPage({ id }: { id: string }) {
+  const chartRef = useRef<HTMLDivElement | null>(null);
+  const [data, setData] = useState<TelegramSnapshotData | null>(null);
+  const [error, setError] = useState('');
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    api<TelegramSnapshotData>(`/api/telegram-snapshot/${encodeURIComponent(id)}`)
+      .then(setData)
+      .catch(() => setError('Snapshot not found or expired.'));
+  }, [id]);
+  useEffect(() => {
+    const container = chartRef.current;
+    if (!data || !container) return;
+    const { spec, candles } = data;
+    const up = '#00d18f';
+    const down = '#ff365c';
+    const gold = '#f8e7b0';
+    const chart = createChart(container, {
+      width: container.clientWidth,
+      height: container.clientHeight,
+      layout: { background: { color: '#0e1626' }, textColor: '#c9d3e3', fontSize: 13 },
+      grid: { vertLines: { color: '#1b2638' }, horzLines: { color: '#1b2638' } },
+      rightPriceScale: { borderColor: '#263247' },
+      timeScale: { borderColor: '#263247', timeVisible: true, secondsVisible: false },
+      crosshair: { mode: 0 }
+    });
+    const series = chart.addSeries(CandlestickSeries, {
+      upColor: up,
+      downColor: down,
+      borderUpColor: up,
+      borderDownColor: down,
+      wickUpColor: up,
+      wickDownColor: down,
+      priceFormat: { type: 'price', precision: pricePrecisionFor(spec.entry), minMove: 0.00000001 }
+    });
+    series.setData(candles.map(candle => ({ time: candle.time as UTCTimestamp, open: candle.open, high: candle.high, low: candle.low, close: candle.close })));
+    addTradeLevelLine(series, spec.entry, 'ENTRY', gold);
+    addTradeLevelLine(series, spec.takeProfit, 'TP', up);
+    addTradeLevelLine(series, spec.stopLoss, 'SL', down);
+    // Each marker sits on the candle that contains the entry or the exit moment.
+    const candleAt = (ms: number) => {
+      const seconds = ms / 1000;
+      let found = candles[0]?.time ?? seconds;
+      for (const candle of candles) if (candle.time <= seconds) found = candle.time;
+      return found as UTCTimestamp;
+    };
+    const markers: { time: UTCTimestamp; position: 'belowBar' | 'aboveBar'; color: string; shape: 'arrowUp' | 'arrowDown'; text: string }[] = [
+      { time: candleAt(spec.openedAt), position: 'belowBar', color: gold, shape: 'arrowUp', text: `ENTRY ${fmtPrice(spec.entry)}` }
+    ];
+    if (spec.closedAt && spec.closePrice) {
+      const won = spec.status === 'WIN';
+      markers.push({ time: candleAt(spec.closedAt), position: 'aboveBar', color: won ? up : down, shape: 'arrowDown', text: `${won ? 'TP' : 'SL'} ${fmtPrice(spec.closePrice)}` });
+    }
+    createSeriesMarkers(series, markers.sort((a, b) => (a.time as number) - (b.time as number)));
+    chart.timeScale().fitContent();
+    const timer = window.setTimeout(() => setReady(true), 300);
+    return () => {
+      window.clearTimeout(timer);
+      chart.remove();
+    };
+  }, [data]);
+  const statusText = data ? (data.spec.status === 'WIN' ? 'TAKE PROFIT' : data.spec.status === 'LOSS' ? 'STOP LOSS' : 'ENTRY') : '';
+  const statusColor = data?.spec.status === 'WIN' ? '#00d18f' : data?.spec.status === 'LOSS' ? '#ff365c' : '#f8e7b0';
+  return <div id="telegram-snapshot" data-ready={ready ? 'true' : 'false'} style={{ width: 1280, height: 720, boxSizing: 'border-box', padding: '26px 40px', display: 'flex', flexDirection: 'column', gap: 14, background: 'linear-gradient(135deg, #0b1220, #111827)', color: '#ffffff', fontFamily: "'Segoe UI', 'Noto Sans', Arial, sans-serif" }}>
+    {error && <p style={{ color: '#ff8d8d', fontSize: 20 }}>{error}</p>}
+    {data && <>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+        <div style={{ display: 'grid', gap: 4 }}>
+          <span style={{ color: '#f8e7b0', fontSize: 20, fontWeight: 800 }}>{data.spec.tradeId}</span>
+          <strong style={{ fontSize: 44, fontWeight: 900 }}>{data.spec.symbol}</strong>
+          <span style={{ color: '#8ea0b5', fontSize: 18, fontWeight: 700 }}>{`${data.spec.market === 'futures' ? 'FUTURES' : 'SPOT'} · ${data.spec.timeframe} · ${data.spec.side}`}</span>
+        </div>
+        <div style={{ display: 'grid', gap: 4, justifyItems: 'end' }}>
+          <strong style={{ color: statusColor, fontSize: 24, fontWeight: 900 }}>{statusText}</strong>
+          <span style={{ color: '#c9d3e3', fontSize: 18, fontWeight: 700 }}>{`Duration ${data.spec.durationText} · PnL ${data.spec.pnlText}`}</span>
+        </div>
+      </div>
+      <div ref={chartRef} style={{ flex: 1, minHeight: 0, borderRadius: 12, overflow: 'hidden', border: '1px solid #263247' }} />
+      <span style={{ color: '#8ea0b5', fontSize: 15, fontWeight: 700 }}>Auto Trading System By Muslim Alramadhan</span>
+    </>}
+  </div>;
+}
+
+const snapshotId = new URLSearchParams(window.location.search).get('snapshot');
+createRoot(document.getElementById('root')!).render(<RootErrorBoundary>{snapshotId ? <TelegramSnapshotPage id={snapshotId} /> : <App />}</RootErrorBoundary>);

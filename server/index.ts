@@ -5,6 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import sharp from 'sharp';
+import puppeteer from 'puppeteer-core';
 import WebSocket, { WebSocketServer } from 'ws';
 import { clientWantsEvent, parseTopics, setClientTopics } from './ws-topics.js';
 
@@ -6919,120 +6920,61 @@ async function fetchTelegramChartCandles(spec: TelegramChartSpec): Promise<Candl
   return out;
 }
 
-async function generateTelegramChartImage(spec: TelegramChartSpec): Promise<Buffer> {
+// Telegram chart image: a real screenshot of the app's own chart (lightweight-charts) with entry, TP/SL and the exit marked.
+// The page is rendered by headless Chromium at /?snapshot=<id>; the data for it lives in memory for two minutes.
+const TELEGRAM_SNAPSHOTS = new Map<string, { payload: TelegramSnapshotPayload; expiresAt: number }>();
+
+type TelegramSnapshotPayload = {
+  spec: Omit<TelegramChartSpec, 'openedAt' | 'closedAt' | 'closePrice'> & { openedAt: number; closedAt: number | null; closePrice: number | null };
+  candles: { time: number; open: number; high: number; low: number; close: number }[];
+};
+
+function telegramSnapshotWindow(all: Candle[], spec: TelegramChartSpec): Candle[] {
   const step = BACKTEST_STEP_MS[spec.timeframe] ?? 60_000;
-  const all = await fetchTelegramChartCandles(spec);
-  if (all.length < 5) throw new Error('Not enough candles for the chart.');
-  const entryIndex = all.findIndex(candle => candle.openTime + step > spec.openedAt);
+  const entryIndex = Math.max(0, all.findIndex(candle => candle.openTime + step > spec.openedAt));
   const exitIndex = spec.closedAt ? all.findIndex(candle => candle.openTime + step > (spec.closedAt as number)) : -1;
-  const first = Math.max(0, (entryIndex < 0 ? all.length - 1 : entryIndex) - 60);
+  const first = Math.max(0, entryIndex - 60);
   const last = exitIndex < 0 ? all.length - 1 : Math.min(all.length - 1, exitIndex + 15);
-  let candles = all.slice(first, last + 1);
-  if (candles.length > 220) candles = all.slice(Math.max(0, (entryIndex < 0 ? all.length - 1 : entryIndex) - 60), Math.max(0, (entryIndex < 0 ? all.length - 1 : entryIndex) - 60) + 220);
-  if (candles.length === 0) throw new Error('No candles in the chart window.');
-  const visibleEntry = candles.findIndex(candle => candle.openTime + step > spec.openedAt);
-  const visibleExit = spec.closedAt ? candles.findIndex(candle => candle.openTime + step > (spec.closedAt as number)) : -1;
+  const window = all.slice(first, last + 1);
+  return window.length > 260 ? all.slice(first, first + 260) : window;
+}
 
-  const width = 1280;
-  const height = 720;
-  const plotLeft = 70;
-  const plotRight = 1110;
-  const plotTop = 165;
-  const plotBottom = 610;
-  const plotW = plotRight - plotLeft;
-  const plotH = plotBottom - plotTop;
-  const priceHigh = Math.max(...candles.map(candle => candle.high), spec.takeProfit, spec.entry);
-  const priceLow = Math.min(...candles.map(candle => candle.low), spec.stopLoss, spec.entry);
-  const pad = Math.max((priceHigh - priceLow) * 0.06, spec.entry * 0.0005);
-  const top = priceHigh + pad;
-  const bottom = priceLow - pad;
-  const yOf = (price: number) => plotTop + (top - price) / Math.max(top - bottom, 1e-12) * plotH;
-  const slot = plotW / candles.length;
-  const xOf = (index: number) => plotLeft + slot * (index + 0.5);
-  const bodyW = Math.max(2, Math.min(18, slot * 0.66));
-  const up = '#00D18F';
-  const down = '#FF365C';
-  const gold = '#F8E7B0';
-  const isLong = spec.side === 'LONG';
-  const sideAccent = isLong ? up : down;
-  const statusColor = spec.status === 'WIN' ? up : spec.status === 'LOSS' ? down : gold;
-  const statusText = spec.status === 'WIN' ? 'TAKE PROFIT' : spec.status === 'LOSS' ? 'STOP LOSS' : 'ENTRY';
-  const band = visibleExit >= 0
-    ? `<rect x="${xOf(visibleEntry).toFixed(1)}" y="${plotTop}" width="${(xOf(visibleExit) - xOf(visibleEntry)).toFixed(1)}" height="${plotH}" fill="${spec.status === 'LOSS' ? down : up}" opacity="0.07"/>`
-    : '';
+async function captureTelegramSnapshot(id: string): Promise<Buffer> {
+  const browser = await puppeteer.launch({
+    headless: true,
+    executablePath: process.env.CHROME_PATH || process.env.PUPPETEER_EXECUTABLE_PATH || undefined,
+    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
+    defaultViewport: { width: 1280, height: 720, deviceScaleFactor: 1 }
+  });
+  try {
+    const page = await browser.newPage();
+    await page.goto(`http://127.0.0.1:${PORT}/?snapshot=${encodeURIComponent(id)}`, { waitUntil: 'load', timeout: 30_000 });
+    await page.waitForSelector('#telegram-snapshot[data-ready="true"]', { timeout: 30_000 });
+    const element = await page.$('#telegram-snapshot');
+    if (!element) throw new Error('Snapshot element is missing.');
+    return Buffer.from(await element.screenshot({ type: 'png' }));
+  } finally {
+    await browser.close().catch(() => undefined);
+  }
+}
 
-  const grid = [0, 0.25, 0.5, 0.75, 1].map(ratio => {
-    const price = top - (top - bottom) * ratio;
-    const y = plotTop + plotH * ratio;
-    return `<line x1="${plotLeft}" x2="${plotRight}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="#263247" stroke-width="1"/>
-    <text x="${plotRight + 12}" y="${(y + 5).toFixed(1)}" font-size="17" font-weight="700" fill="#8EA0B5" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(formatDisplayNumber(price))}</text>`;
-  }).join('\n');
-
-  const candleSvg = candles.map((candle, index) => {
-    const x = xOf(index);
-    const color = candle.close >= candle.open ? up : down;
-    const bodyTop = yOf(Math.max(candle.open, candle.close));
-    const bodyBottom = yOf(Math.min(candle.open, candle.close));
-    return `<line x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${yOf(candle.high).toFixed(1)}" y2="${yOf(candle.low).toFixed(1)}" stroke="${color}" stroke-width="1.5"/>
-    <rect x="${(x - bodyW / 2).toFixed(1)}" y="${bodyTop.toFixed(1)}" width="${bodyW.toFixed(1)}" height="${Math.max(1.5, bodyBottom - bodyTop).toFixed(1)}" fill="${color}"/>`;
-  }).join('\n');
-
-  const levelLine = (price: number, color: string, label: string) => {
-    const y = yOf(price);
-    return `<line x1="${plotLeft}" x2="${plotRight}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${color}" stroke-width="1.6" stroke-dasharray="8 6"/>
-    <rect x="${plotRight + 4}" y="${(y - 14).toFixed(1)}" width="150" height="28" rx="6" fill="${color}"/>
-    <text x="${plotRight + 79}" y="${(y + 6).toFixed(1)}" text-anchor="middle" font-size="16" font-weight="900" fill="#081018" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(label)}</text>`;
-  };
-
-  const entryX = visibleEntry >= 0 ? xOf(visibleEntry) : plotRight - slot;
-  const entryY = yOf(spec.entry);
-  const entryMarker = `<polygon points="${(entryX - 11).toFixed(1)},${(entryY + 26).toFixed(1)} ${(entryX + 11).toFixed(1)},${(entryY + 26).toFixed(1)} ${entryX.toFixed(1)},${(entryY + 6).toFixed(1)}" fill="${gold}"/>
-    <rect x="${(entryX - 70).toFixed(1)}" y="${(entryY + 30).toFixed(1)}" width="140" height="28" rx="7" fill="${gold}"/>
-    <text x="${entryX.toFixed(1)}" y="${(entryY + 50).toFixed(1)}" text-anchor="middle" font-size="16" font-weight="900" fill="#081018" font-family="Segoe UI, Arial, sans-serif">ENTRY ${escapeSvg(formatDisplayNumber(spec.entry))}</text>`;
-
-  const exitMarker = visibleExit >= 0 && spec.closePrice !== undefined ? (() => {
-    const exitX = xOf(visibleExit);
-    const exitY = yOf(spec.closePrice as number);
-    const color = spec.status === 'WIN' ? up : down;
-    return `<polygon points="${(exitX - 11).toFixed(1)},${(exitY - 26).toFixed(1)} ${(exitX + 11).toFixed(1)},${(exitY - 26).toFixed(1)} ${exitX.toFixed(1)},${(exitY - 6).toFixed(1)}" fill="${color}"/>
-    <rect x="${(exitX - 80).toFixed(1)}" y="${(exitY - 60).toFixed(1)}" width="160" height="28" rx="7" fill="${color}"/>
-    <text x="${exitX.toFixed(1)}" y="${(exitY - 40).toFixed(1)}" text-anchor="middle" font-size="16" font-weight="900" fill="#081018" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(`${statusText} ${formatDisplayNumber(spec.closePrice as number)}`)}</text>`;
-  })() : '';
-
-  const timeLabels = [0, 0.25, 0.5, 0.75, 1].map(ratio => {
-    const index = Math.min(candles.length - 1, Math.round((candles.length - 1) * ratio));
-    const label = new Date(candles[index].openTime).toISOString().slice(5, 16).replace('T', ' ');
-    return `<text x="${xOf(index).toFixed(1)}" y="${plotBottom + 28}" text-anchor="middle" font-size="16" font-weight="700" fill="#8EA0B5" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(label)} UTC</text>`;
-  }).join('\n');
-
-  const venueLabel = spec.market === 'futures' ? 'FUTURES' : 'SPOT';
-  const svg = `
-  <svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">
-    <defs>
-      <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#0B1220"/>
-        <stop offset="100%" stop-color="#111827"/>
-      </linearGradient>
-    </defs>
-    <rect width="${width}" height="${height}" fill="url(#bg)"/>
-    <text x="40" y="58" font-size="26" font-weight="900" fill="${gold}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(spec.tradeId)}</text>
-    <text x="40" y="112" font-size="50" font-weight="950" fill="#FFFFFF" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(spec.symbol)}</text>
-    <text x="40" y="146" font-size="20" font-weight="800" fill="#8EA0B5" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(`${venueLabel} · ${spec.timeframe} · ${isLong ? 'LONG' : 'SHORT'}`)}</text>
-    <text x="1240" y="58" text-anchor="end" font-size="22" font-weight="900" fill="${statusColor}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(statusText)}</text>
-    <text x="1240" y="100" text-anchor="end" font-size="20" font-weight="800" fill="${sideAccent}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(`Duration ${spec.durationText} · PnL ${spec.pnlText}`)}</text>
-    <rect x="${plotLeft}" y="${plotTop}" width="${plotW}" height="${plotH}" fill="#0E1626" stroke="#263247"/>
-    ${grid}
-    ${band}
-    ${candleSvg}
-    ${levelLine(spec.takeProfit, up, `TP ${formatDisplayNumber(spec.takeProfit)}`)}
-    ${levelLine(spec.stopLoss, down, `SL ${formatDisplayNumber(spec.stopLoss)}`)}
-    ${levelLine(spec.entry, gold, `ENTRY ${formatDisplayNumber(spec.entry)}`)}
-    ${entryMarker}
-    ${exitMarker}
-    ${timeLabels}
-    <text x="40" y="700" font-size="16" font-weight="700" fill="#8EA0B5" font-family="Segoe UI, Arial, sans-serif">Auto Trading System By Muslim Alramadhan</text>
-  </svg>`;
-  return sharp(Buffer.from(svg)).png().toBuffer();
+async function generateTelegramChartImage(spec: TelegramChartSpec): Promise<Buffer> {
+  const all = await fetchTelegramChartCandles(spec);
+  const candles = telegramSnapshotWindow(all, spec);
+  if (candles.length < 5) throw new Error('Not enough candles for the chart.');
+  const id = crypto.randomUUID();
+  TELEGRAM_SNAPSHOTS.set(id, {
+    payload: {
+      spec: { ...spec, openedAt: spec.openedAt, closedAt: spec.closedAt ?? null, closePrice: spec.closePrice ?? null },
+      candles: candles.map(candle => ({ time: Math.floor(candle.openTime / 1000), open: candle.open, high: candle.high, low: candle.low, close: candle.close }))
+    },
+    expiresAt: Date.now() + 120_000
+  });
+  try {
+    return await captureTelegramSnapshot(id);
+  } finally {
+    TELEGRAM_SNAPSHOTS.delete(id);
+  }
 }
 
 async function sendTelegramNotificationViaBot(botToken: string | undefined, targetChatId: string | undefined, title: string, message: string, level: 'info' | 'win' | 'loss', audience: 'public' | 'private' = 'public', chart?: TelegramChartSpec): Promise<TelegramDeliveryResult> {
@@ -9728,6 +9670,31 @@ app.post('/api/backtest/jobs', requireAuth, (req, res) => {
 });
 
 // Candles for one trade's chart: the trade window plus some bars before and after it.
+// Chromium reads this snapshot from the server itself to draw the chart. Only loopback callers can read it, and only for two minutes.
+app.get('/api/telegram-snapshot/:id', (req, res) => {
+  const loopback = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress ?? '');
+  const entry = TELEGRAM_SNAPSHOTS.get(String(req.params.id));
+  if (!loopback || !entry || entry.expiresAt < Date.now()) {
+    res.status(404).json({ ok: false, message: 'Snapshot not found.' });
+    return;
+  }
+  res.json({ ok: true, ...entry.payload });
+});
+// Admin preview of the Telegram chart image for the latest trade, without posting to the channel.
+app.get('/api/telegram/chart-preview', requireAdmin, async (_req, res) => {
+  const signal = signals[0];
+  if (!signal) {
+    res.status(404).json({ ok: false, message: 'No trades yet to preview.' });
+    return;
+  }
+  try {
+    const status = signal.status === 'OPEN' ? 'ENTRY' : signal.status === 'LOSS' ? 'LOSS' : 'WIN';
+    const png = await generateTelegramChartImage(buildSignalChartSpec(signal, status));
+    res.type('png').send(png);
+  } catch (error) {
+    res.status(500).json({ ok: false, message: error instanceof Error ? error.message : 'Chart preview failed.' });
+  }
+});
 app.get('/api/backtest/trade-candles', requireAuth, async (req, res) => {
   try {
     const symbol = String(req.query.symbol ?? '').toUpperCase();
@@ -9743,7 +9710,7 @@ app.get('/api/backtest/trade-candles', requireAuth, async (req, res) => {
     const to = exitTime + 10 * step;
     const days = Math.min(730, Math.ceil((Date.now() - from) / DAY_MS) + 1);
     const candles = await loadBacktestCandles('spot', symbol, timeframe, days);
-    const window = candles.filter(candle => candle.openTime >= from && candle.openTime <= to).slice(-6000);
+    const window = candles.filter(candle => candle.openTime >= from && candle.openTime <= to);
     res.json({ ok: true, candles: window.map(candle => ({ time: Math.floor(candle.openTime / 1000), open: candle.open, high: candle.high, low: candle.low, close: candle.close })) });
   } catch {
     res.status(502).json({ ok: false, message: 'Could not load candles for this trade.' });
