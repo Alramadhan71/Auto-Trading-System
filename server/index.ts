@@ -9386,6 +9386,7 @@ type BacktestRow = {
   days: number;
   returnPct: number;
   trades: number;
+  avgBars: number;
 };
 
 type BacktestJob = {
@@ -9413,13 +9414,15 @@ function sequentialReturn(trades: BacktestTrade[]) {
   let capital = 100;
   let lastExit = -Infinity;
   let count = 0;
+  let barsTotal = 0;
   for (const trade of sorted) {
     if (trade.entryTime < lastExit) continue;
     capital *= 1 + trade.netPct / 100;
     lastExit = trade.exitTime;
     count += 1;
+    barsTotal += trade.bars;
   }
-  return { returnPct: capital - 100, trades: count };
+  return { returnPct: capital - 100, trades: count, avgBars: count ? barsTotal / count : 0 };
 }
 
 async function runBacktestJob(job: BacktestJob, request: BacktestJobRequest) {
@@ -9477,7 +9480,7 @@ async function runBacktestJob(job: BacktestJob, request: BacktestJobRequest) {
         for (const days of request.windows) {
           const from = startedAt - days * DAY_MS;
           const picked = sequentialReturn(pool.filter(trade => trade.entryTime >= from));
-          rows.push({ strategyId: strategy.id, strategyName: strategy.name, timeframe, days, returnPct: picked.returnPct, trades: picked.trades });
+          rows.push({ strategyId: strategy.id, strategyName: strategy.name, timeframe, days, returnPct: picked.returnPct, trades: picked.trades, avgBars: picked.avgBars });
         }
         job.progress = Math.round(((t + 0.3 + 0.7 * (s + 1) / chosen.length) / request.timeframes.length) * 100);
         // Show what is finished so far; the table fills in as each strategy completes.

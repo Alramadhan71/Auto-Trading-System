@@ -3717,7 +3717,7 @@ function SidebarAvatarCropper({ editor }: { editor: ReturnType<typeof useSidebar
 }
 
 type BacktestTimeframe = '1m' | '5m' | '10m' | '15m' | '1h' | '2h' | '4h' | '1d';
-type BacktestRow = { strategyId: string; strategyName: string; timeframe: BacktestTimeframe; days: number; returnPct: number; trades: number };
+type BacktestRow = { strategyId: string; strategyName: string; timeframe: BacktestTimeframe; days: number; returnPct: number; trades: number; avgBars: number };
 type BacktestJobResult = { rows: BacktestRow[]; coins: string[]; failedCoins: number; stepMs: number };
 type BacktestJobView = { id: string; status: 'queued' | 'running' | 'done' | 'error'; progress: number; message: string; error?: string; result?: BacktestJobResult };
 
@@ -3725,6 +3725,8 @@ const BACKTEST_TIMEFRAMES: BacktestTimeframe[] = ['1m', '5m', '10m', '15m', '1h'
 const BACKTEST_PERIODS = [{ days: 1, label: '1 day (last 24h)' }, { days: 7, label: '7 days' }, { days: 30, label: '30 days' }];
 
 const backtestPct = (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`;
+const backtestUsd = (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(2)} USDT`;
+const backtestDuration = (ms: number) => { const minutes = ms / 60000; if (minutes < 60) return `~${Math.round(minutes)} min`; const hours = minutes / 60; if (hours < 48) return `~${hours.toFixed(1)} h`; return `~${(hours / 24).toFixed(1)} days`; };
 const toggleItem = <T,>(list: T[], value: T, set: (next: T[]) => void) => set(list.includes(value) ? list.filter(item => item !== value) : [...list, value]);
 
 function BacktestSymbolPicker({ value, options, onChange }: { value: string; options: string[]; onChange: (symbol: string) => void }) {
@@ -3786,14 +3788,12 @@ function BacktestMultiSelect<T extends string | number>({ label, options, select
       <span>{summary}</span><span aria-hidden="true">{open ? '▴' : '▾'}</span>
     </button>
     {open && <div className="backtest-select-menu" role="listbox">
-      {options.map(option => <label key={String(option.value)} className="backtest-select-item">
-        <input type="checkbox" checked={selected.includes(option.value)} onChange={() => toggleItem(selected, option.value, onChange)} />
+      {options.map(option => <button key={String(option.value)} type="button" className={`backtest-select-item${selected.includes(option.value) ? ' selected' : ''}`} onClick={() => toggleItem(selected, option.value, onChange)}>
         <span>{option.label}</span>
-      </label>)}
-      <label className="backtest-select-item backtest-select-all">
-        <input type="checkbox" checked={allSelected} onChange={() => onChange(allSelected ? [] : options.map(option => option.value))} />
+      </button>)}
+      <button type="button" className={`backtest-select-item backtest-select-all${allSelected ? ' selected' : ''}`} onClick={() => onChange(allSelected ? [] : options.map(option => option.value))}>
         <span>{allLabel}</span>
-      </label>
+      </button>
     </div>}
   </div>;
 }
@@ -3813,6 +3813,17 @@ function BacktestCoinsPicker({ coins }: { coins: string[] }) {
   </div>;
 }
 
+function BacktestTopCards({ row }: { row: BacktestRow }) {
+  const periodText = BACKTEST_PERIODS.find(item => item.days === row.days)?.label ?? `${row.days} days`;
+  return <div className="backtest-result">
+    <div className="backtest-cards">
+      <article><span>Trades</span><strong>{row.trades}</strong></article>
+      <article><span>Avg duration</span><strong>{row.trades ? backtestDuration(row.avgBars * BACKTEST_STEP_MS[row.timeframe]) : '-'}</strong></article>
+      <article><span>Net result (from 100 USDT)</span><strong className={row.returnPct >= 0 ? 'good' : 'bad'}>{`${backtestUsd(row.returnPct)} · ${backtestPct(row.returnPct)}`}</strong></article>
+    </div>
+    <p className="backtest-note">{`Top result: ${row.strategyName} · ${row.timeframe} · ${periodText}`}</p>
+  </div>;
+}
 function BacktestPanel() {
   const [strategies, setStrategies] = useState<{ id: string; name: string }[]>([]);
   const [universe, setUniverse] = useState<string[]>([]);
@@ -3909,15 +3920,14 @@ function BacktestPanel() {
     {isRunning && job && <div className="backtest-progress"><div style={{ width: `${job.progress}%` }} /><span>{`${job.message} · ${job.progress}%`}</span></div>}
     {job?.status === 'error' && <p className="notifications-clear-error" role="alert">{job.error}</p>}
     {job?.result && <p className="backtest-note">{job.status === 'done' ? 'Final results' : 'Partial results, still running'} · Coins used: {job.result.coins.length}{job.result.failedCoins ? ` · skipped (no data): ${job.result.failedCoins}` : ''}</p>}
+    {rows && rows.length > 0 && <BacktestTopCards row={rows[0]} />}
     {rows && rows.length > 0 && <table className="backtest-table backtest-compare">
-      <thead><tr><th>#</th><th>Strategy</th><th>Timeframe</th><th>Period</th><th>Return</th><th>Trades</th></tr></thead>
-      <tbody>{rows.map((row, index) => <tr key={`${row.strategyId}-${row.timeframe}-${row.days}`}>
-        <td>{index + 1}</td>
-        <td>{row.strategyName}</td>
-        <td>{row.timeframe}</td>
-        <td>{periodLabel(row.days)}</td>
-        <td style={{ color: row.returnPct >= 0 ? 'var(--success)' : 'var(--danger)', fontWeight: 600 }}>{backtestPct(row.returnPct)}</td>
+      <thead><tr><th>Strategy</th><th>Trades</th><th>Avg duration</th><th>Net (from 100 USDT)</th></tr></thead>
+      <tbody>{rows.map(row => <tr key={`${row.strategyId}-${row.timeframe}-${row.days}`}>
+        <td><strong>{row.strategyName}</strong><small className="backtest-row-sub">{`${row.timeframe} · ${BACKTEST_PERIODS.find(item => item.days === row.days)?.label ?? row.days}`}</small></td>
         <td>{row.trades}</td>
+        <td>{row.trades ? backtestDuration(row.avgBars * BACKTEST_STEP_MS[row.timeframe]) : '-'}</td>
+        <td className={row.returnPct >= 0 ? 'good' : 'bad'}>{`${backtestUsd(row.returnPct)} · ${backtestPct(row.returnPct)}`}</td>
       </tr>)}</tbody>
     </table>}
   </section>;
