@@ -10102,6 +10102,14 @@ type TelegramSnapshotData = {
 };
 
 type SnapshotLevelSide = 'in' | 'above' | 'below';
+// The candles the chart actually shows: from 89 (59 on daily) candles before the entry to the last candle.
+function visibleSnapshotCandles<T extends { time: number }>(spec: { openedAt: number; timeframe: string } | undefined, candles: T[]): T[] {
+  if (!spec) return candles;
+  const seconds = spec.openedAt / 1000;
+  let entryBar = -1;
+  candles.forEach((candle, index) => { if (candle.time <= seconds) entryBar = index; });
+  return candles.slice(Math.max(0, (entryBar < 0 ? 0 : entryBar) - (spec.timeframe === '1d' ? 59 : 89)));
+}
 // A TP or SL outside the candles' range is shown as a badge, not as a line, so the candles keep their size.
 function snapshotLevelPlacement(spec: { takeProfit: number; stopLoss: number }, candles: { high: number; low: number }[]): { tp: SnapshotLevelSide; sl: SnapshotLevelSide } {
   if (!candles.length) return { tp: 'in', sl: 'in' };
@@ -10147,9 +10155,7 @@ function TelegramSnapshotPage({ id }: { id: string }) {  const chartRef = useRef
     });
     series.setData(candles.map(candle => ({ time: candle.time as UTCTimestamp, open: candle.open, high: candle.high, low: candle.low, close: candle.close })));
     addTradeLevelLine(series, spec.entry, '', gold, true);
-    const placement = data.placement ?? snapshotLevelPlacement(spec, candles);
-    if (placement.tp === 'in') addTradeLevelLine(series, spec.takeProfit, 'TP', up, true);
-    if (placement.sl === 'in') addTradeLevelLine(series, spec.stopLoss, 'SL', down, true);
+
     // Each marker sits on the candle that contains the entry or the exit moment.
     const candleAt = (ms: number) => {
       const seconds = ms / 1000;
@@ -10168,6 +10174,10 @@ function TelegramSnapshotPage({ id }: { id: string }) {  const chartRef = useRef
     // Zoom to the entry: 89 candles before it on small timeframes, 59 on daily (plus the entry candle), then everything after it.
     const entryBar = candles.findIndex(candle => candle.time === (candleAt(spec.openedAt) as number));
     const fromBar = Math.max(0, (entryBar < 0 ? 0 : entryBar) - (spec.timeframe === '1d' ? 59 : 89));
+    // The price scale fits only the visible bars, so TP/SL are judged against exactly those bars.
+    const placement = snapshotLevelPlacement(spec, candles.slice(fromBar));
+    if (placement.tp === 'in') addTradeLevelLine(series, spec.takeProfit, 'TP', up, true);
+    if (placement.sl === 'in') addTradeLevelLine(series, spec.stopLoss, 'SL', down, true);
     chart.timeScale().setVisibleLogicalRange({ from: fromBar, to: candles.length - 1 + 10 });
     // Leave room at the top or bottom for the badges of levels outside the candles.
     chart.priceScale('right').applyOptions({ scaleMargins: { top: placement.tp === 'above' || placement.sl === 'above' ? 0.14 : 0.03, bottom: placement.tp === 'below' || placement.sl === 'below' ? 0.14 : 0.03 } });
@@ -10177,7 +10187,7 @@ function TelegramSnapshotPage({ id }: { id: string }) {  const chartRef = useRef
       chart.remove();
     };
   }, [data]);
-  const placement = data?.placement ?? snapshotLevelPlacement(data?.spec ?? { takeProfit: 0, stopLoss: 0 }, data?.candles ?? []);
+  const placement = snapshotLevelPlacement(data?.spec ?? { takeProfit: 0, stopLoss: 0 }, visibleSnapshotCandles(data?.spec, data?.candles ?? []));
   const farBadges: { key: string; label: string; price: number; side: 'above' | 'below'; color: string }[] = [];
   if (data && placement.tp !== 'in') farBadges.push({ key: 'tp', label: 'TP', price: data.spec.takeProfit, side: placement.tp, color: '#00d18f' });
   if (data && placement.sl !== 'in') farBadges.push({ key: 'sl', label: 'SL', price: data.spec.stopLoss, side: placement.sl, color: '#ff365c' });

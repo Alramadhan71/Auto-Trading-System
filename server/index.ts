@@ -6406,8 +6406,12 @@ async function generateTelegramChartImage(spec: TelegramChartSpec): Promise<Buff
   }
   const candles = telegramSnapshotWindow(all, spec);
   if (candles.length < 5) throw new Error('Not enough candles for the chart.');
-  const candleHigh = Math.max(...candles.map(c => c.high));
-  const candleLow = Math.min(...candles.map(c => c.low));
+  // Same bars the chart shows: 89 (59 on daily) candles before the entry to the last candle.
+  let entryBar = -1;
+  candles.forEach((candle, index) => { if (candle.openTime <= spec.openedAt) entryBar = index; });
+  const visible = candles.slice(Math.max(0, (entryBar < 0 ? 0 : entryBar) - (spec.timeframe === '1d' ? 59 : 89)));
+  const candleHigh = Math.max(...visible.map(c => c.high));
+  const candleLow = Math.min(...visible.map(c => c.low));
   const sideOf = (price: number): 'in' | 'above' | 'below' => (price > candleHigh ? 'above' : price < candleLow ? 'below' : 'in');
   const placement = { tp: sideOf(spec.takeProfit), sl: sideOf(spec.stopLoss) };
   const id = crypto.randomUUID();
@@ -6421,7 +6425,12 @@ async function generateTelegramChartImage(spec: TelegramChartSpec): Promise<Buff
   });
   try {
     const png = await captureTelegramSnapshot(id);
-    saveChartDebugImage(spec, png, { candles: candles.length, candleHigh, candleLow, placement, takeProfit: spec.takeProfit, stopLoss: spec.stopLoss });
+    saveChartDebugImage(spec, png, {
+      candles: candles.length, candleHigh, candleLow, placement, takeProfit: spec.takeProfit, stopLoss: spec.stopLoss,
+      openedAt: spec.openedAt, closedAt: spec.closedAt, closePrice: spec.closePrice,
+      // The exact bars the chart received, so the same picture can be rebuilt offline.
+      window: candles.map(candle => ({ time: Math.floor(candle.openTime / 1000), open: candle.open, high: candle.high, low: candle.low, close: candle.close }))
+    });
     return png;
   } finally {
     TELEGRAM_SNAPSHOTS.delete(id);
