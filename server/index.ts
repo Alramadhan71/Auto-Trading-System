@@ -6305,12 +6305,12 @@ const KLINE_CACHE_MAX = 300;
 const KLINE_CACHE_TTL_MS = 60_000;
 const klineCache = new Map<string, { at: number; candles: Candle[] }>();
 
-async function fetchCachedKlines(market: TradingVenue, symbol: string, timeframe: Timeframe, from: number, to: number): Promise<Candle[]> {
+async function fetchCachedKlines(market: TradingVenue, symbol: string, timeframe: Timeframe, from: number, to: number, includeOpen = false): Promise<Candle[]> {
   const step = BACKTEST_STEP_MS[timeframe] ?? 60_000;
-  const key = `${market}|${symbol}|${timeframe}|${Math.floor(from / step)}|${Math.floor(to / step)}`;
+  const key = `${market}|${symbol}|${timeframe}|${Math.floor(from / step)}|${Math.floor(to / step)}|${includeOpen ? 'open' : 'closed'}`;
   const hit = klineCache.get(key);
   if (hit && Date.now() - hit.at < KLINE_CACHE_TTL_MS) return hit.candles;
-  const candles = await fetchBinanceKlinesRange(market, symbol, timeframe, from, to);
+  const candles = await fetchBinanceKlinesRange(market, symbol, timeframe, from, to, undefined, includeOpen);
   klineCache.delete(key);
   klineCache.set(key, { at: Date.now(), candles });
   while (klineCache.size > KLINE_CACHE_MAX) {
@@ -6324,9 +6324,9 @@ async function fetchCachedKlines(market: TradingVenue, symbol: string, timeframe
 async function fetchTelegramChartCandles(spec: TelegramChartSpec): Promise<Candle[]> {  const step = BACKTEST_STEP_MS[spec.timeframe] ?? 60_000;
   const from = spec.openedAt - 240 * step;
   const to = (spec.closedAt ?? Date.now()) + 20 * step;
-  if (spec.timeframe !== '10m') return fetchCachedKlines(spec.market, spec.symbol, spec.timeframe, from, to);
+  if (spec.timeframe !== '10m') return fetchCachedKlines(spec.market, spec.symbol, spec.timeframe, from, to, true);
   // Binance has no 10m interval: build it from 5m pairs.
-  const fives = await fetchCachedKlines(spec.market, spec.symbol, '5m', from, to);
+  const fives = await fetchCachedKlines(spec.market, spec.symbol, '5m', from, to, true);
   const out: Candle[] = [];
   for (let i = 0; i + 1 < fives.length; i += 2) {
     const a = fives[i];
@@ -9002,7 +9002,7 @@ function summarizeBacktestTrades(trades: BacktestTrade[]): BacktestSummary {
   };
 }
 
-async function fetchBinanceKlinesRange(market: TradingVenue, symbol: string, timeframe: Timeframe, from: number, to: number, onProgress?: (ratio: number) => void): Promise<Candle[]> {
+async function fetchBinanceKlinesRange(market: TradingVenue, symbol: string, timeframe: Timeframe, from: number, to: number, onProgress?: (ratio: number) => void, includeOpen = false): Promise<Candle[]> {
   const step = BACKTEST_STEP_MS[timeframe] ?? 60_000;
   const baseUrl = market === 'futures' ? BINANCE_FUTURES_REST : BINANCE_PUBLIC_REST;
   const route = market === 'futures' ? '/fapi/v1/klines' : '/api/v3/klines';
@@ -9025,7 +9025,8 @@ async function fetchBinanceKlinesRange(market: TradingVenue, symbol: string, tim
     cursor = Number(rows[rows.length - 1][0]) + step;
     onProgress?.(Math.min(1, (cursor - from) / Math.max(1, to - from)));
   }
-  return out.filter(candle => candle.closeTime < Date.now());
+  // Backtests use closed candles only; a live chart needs the still-forming candle, which holds the current price.
+  return includeOpen ? out : out.filter(candle => candle.closeTime < Date.now());
 }
 
 async function loadBacktestCandles(market: TradingVenue, symbol: string, timeframe: Timeframe, days: number, onProgress?: (ratio: number) => void): Promise<Candle[]> {
