@@ -7789,21 +7789,25 @@ function DashboardPage({
     setActiveSimulationLedgerId(id);
     selectDashboardTab('ledger');
   };
-  // Start all: every demo page runs, with all coins and all strategies selected.
-  const startAllDemo = () => {
+  // Start all / Stop all: every demo page starts (All coins, All strategies) or stops together.
+  const toggleAllDemo = (on: boolean) => {
     const now = Date.now();
     setDemoSettings(prev => {
       const next = { ...prev };
       for (const experiment of demoExperiments) {
         const cfg = demoSettingsFor(prev, experiment.id);
-        const isRunning = cfg.runs.length > 0 && cfg.runs[cfg.runs.length - 1].to === undefined;
+        const last = cfg.runs[cfg.runs.length - 1];
+        const isRunning = !!last && last.to === undefined;
+        const runs = on
+          ? (isRunning ? cfg.runs : [...cfg.runs, { from: now }])
+          : (isRunning ? [...cfg.runs.slice(0, -1), { ...last, to: now }] : cfg.runs);
         next[experiment.id] = {
           ...cfg,
           scope: 'all',
           coins: [],
           timeframes: [],
           strategyIds: stats.map(item => item.strategyId),
-          runs: isRunning ? cfg.runs : [...cfg.runs, { from: now }]
+          runs
         };
       }
       return next;
@@ -7895,7 +7899,7 @@ function DashboardPage({
         </div>
         {dashboardWorkspaceTab === 'options' && <SimulationProfiles stats={stats} signals={signals} dashboard={dashboard} selected={selected} />}
         {dashboardWorkspaceTab === 'routing' && <SignalRoutingPreview signals={signals} stats={stats} />}
-        {dashboardWorkspaceTab === 'compare' && <SimulationCompare demoAccounts={demoAccounts} demoSettings={demoSettings} experiments={demoExperiments} stats={stats} onOpen={openDemoProfile} onStartAll={startAllDemo} />}
+        {dashboardWorkspaceTab === 'compare' && <SimulationCompare demoAccounts={demoAccounts} demoSettings={demoSettings} experiments={demoExperiments} stats={stats} onOpen={openDemoProfile} onToggleAll={toggleAllDemo} />}
         {(['ledger', 'performance', 'notifications'].includes(dashboardWorkspaceTab)) && <PerformanceChart
           stats={stats}
           signals={signals}
@@ -7990,7 +7994,7 @@ function SignalRoutingPreview({ signals, stats }: { signals: Signal[]; stats: St
   </section>;
 }
 
-function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onOpen, onStartAll }: { demoAccounts: DemoAccountView[]; demoSettings: DemoSettingsMap; experiments: { id: string; name: string }[]; stats: Stat[]; onOpen: (id: string) => void; onStartAll: () => void }) {
+function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onOpen, onToggleAll }: { demoAccounts: DemoAccountView[]; demoSettings: DemoSettingsMap; experiments: { id: string; name: string }[]; stats: Stat[]; onOpen: (id: string) => void; onToggleAll: (on: boolean) => void }) {
   const cards = useMemo(() => experiments.map(experiment => {
     const account = demoAccounts.find(item => item.pageId === experiment.id);
     const rows = demoAccountRows(account);
@@ -8009,11 +8013,11 @@ function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onO
     if (ids.length === 1) return stats.find(item => item.strategyId === ids[0])?.name ?? ids[0];
     return `${ids.length} strategies`;
   };
+  const allRunning = cards.length > 0 && cards.every(card => card.running);
   return <section className="simulation-compare-panel">
     <div className="section-title compact dashboard-section-title"><h2>Overview</h2></div>
     <div className="demo-overview-controls">
-      <button type="button" className="demo-control-button" onClick={onStartAll}>Start all strategies</button>
-      <span className="demo-overview-hint">Sets All coins and All strategies by default</span>
+      <button type="button" className="demo-control-button" onClick={() => onToggleAll(!allRunning)}>{allRunning ? 'Stop all' : 'Start all'}</button>
     </div>
     <div className="simulation-compare-grid">
       {cards.map(({ experiment, account, rows, cfg, running, equity, netPct, title }) => {
