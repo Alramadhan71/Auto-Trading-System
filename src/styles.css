@@ -24829,3 +24829,35 @@ body,
 .access-v2-switch.on i { left: 41px; background: #22c55e; }
 .access-v2 .admin-credentials-editor { margin-top: 12px; }
 @media (max-width: 900px) { .access-v2-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } .access-v2-grid { grid-template-columns: 1fr; } }
+/* ---- Binance page redesign (steps layout) ---- */
+.admin-binance-panel.bx-panel { padding: 18px 20px; }
+.bx-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; padding-bottom: 14px; border-bottom: 1px solid rgba(169, 187, 207, 0.16); margin-bottom: 16px; }
+.bx-eyebrow { display: block; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: #8fa0b5; margin-bottom: 6px; }
+.bx-head h2 { margin: 0; font-size: 24px; font-weight: 700; }
+.bx-head p { margin: 6px 0 0; font-size: 13px; color: #8fa0b5; }
+.bx-layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px; align-items: start; }
+.bx-steps, .bx-main { border: 1px solid rgba(169, 187, 207, 0.16); border-radius: 12px; padding: 18px; background: #02060b; }
+.bx-steps h3, .bx-main h3 { margin: 0 0 14px; font-size: 12px; letter-spacing: .1em; text-transform: uppercase; color: #8fa0b5; font-weight: 600; }
+.bx-step { display: flex; gap: 12px; padding: 12px 0; border-bottom: 1px solid rgba(169, 187, 207, 0.12); }
+.bx-step:last-child { border-bottom: 0; }
+.bx-step strong { display: block; font-size: 14px; }
+.bx-step small { display: block; font-size: 12px; color: #8fa0b5; margin-top: 3px; line-height: 1.5; }
+.bx-num { width: 26px; height: 26px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700; border: 1px solid rgba(169, 187, 207, 0.3); color: #8fa0b5; flex: none; }
+.bx-step.done .bx-num { background: #22c55e; border-color: #22c55e; color: #02060b; }
+.bx-step.now .bx-num { background: #3b82f6; border-color: #3b82f6; color: #fff; }
+.bx-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 18px; }
+.bx-stats article { border: 1px solid rgba(169, 187, 207, 0.16); border-radius: 10px; padding: 14px 16px; background: #0a1320; }
+.bx-stats span { display: block; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: #8fa0b5; }
+.bx-stats strong { display: block; font-size: 16px; margin-top: 6px; }
+.bx-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.bx-main label > span { display: block; font-size: 12px; font-weight: 600; color: #8fa0b5; margin-bottom: 6px; }
+.bx-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+.bx-chip { font-size: 12px; padding: 6px 12px; border-radius: 999px; border: 1px solid rgba(34, 197, 94, .4); color: #22c55e; background: rgba(34, 197, 94, .08); }
+.bx-chip.off { border-color: rgba(239, 68, 68, .4); color: #ef4444; background: rgba(239, 68, 68, .08); }
+.bx-actions { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 18px; padding-top: 16px; border-top: 1px solid rgba(169, 187, 207, 0.12); flex-wrap: wrap; }
+.bx-buttons { display: flex; gap: 10px; }
+.bx-note { font-size: 12px; color: #8fa0b5; line-height: 1.5; }
+.bx-links { display: block; margin-top: 14px; }
+.bx-links a { color: #3b82f6; }
+@media (max-width: 900px) { .bx-layout, .bx-fields { grid-template-columns: 1fr; } .bx-stats { grid-template-columns: 1fr; } }.bx-panel .bx-actions button, .bx-panel .bx-buttons button, .bx-panel .bx-actions > button { height: 38px; padding: 0 18px; border-radius: 10px; font-size: 13px; font-weight: 600; border: 1px solid #3b82f6; background: #3b82f6; color: #fff; }
+.bx-panel .bx-actions button.ghost, .bx-panel .bx-buttons button.ghost { background: #0d1622; border-color: rgba(169, 187, 207, 0.22); color: #e6edf5; }

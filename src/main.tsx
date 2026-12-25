@@ -7239,51 +7239,85 @@ function AutoTradePage({
           </div>
         </div>
         <>
-        {adminWorkspaceTab === 'settings' && settingsWorkspaceTab === 'binance' && autoMode === 'live' && <section className="binance-connect-panel admin-binance-panel">
-          <div className="binance-admin-head">
+        {adminWorkspaceTab === 'settings' && settingsWorkspaceTab === 'binance' && autoMode === 'live' && <section className="binance-connect-panel admin-binance-panel bx-panel">
+          <div className="bx-head">
             <div>
-              <strong>Binance Connection</strong>
-              <span>{binanceConnection.connected ? 'Verified with Binance' : binanceConnection.saved ? 'Save Only' : 'No Binance account connected'}</span>
+              <span className="bx-eyebrow">Settings · Binance</span>
+              <h2>Binance Connection</h2>
+              <p>{binanceConnection.connected ? 'Verified with Binance' : binanceConnection.saved ? 'Keys saved, not verified yet' : 'No Binance account connected'}</p>
             </div>
             <span className={`nav-badge ${binanceConnection.connected ? 'glow' : 'subtle'}`}>{binanceConnection.connected ? 'Verified' : binanceConnection.saved ? 'Save Only' : 'Disconnected'}</span>
           </div>
-          {!binanceEditorOpen && <div className="binance-admin-grid">
-            <article><span>Fingerprint</span><strong>{binanceConnection.keyFingerprint ?? '-'}</strong></article>
-            <article><span>Last Verified</span><strong>{binanceConnection.verifiedAt ? entryTime(binanceConnection.verifiedAt) : '-'}</strong></article>
-            <article><span>State</span><strong>{binanceConnection.connected ? 'Verified' : binanceConnection.saved ? 'Save Only' : 'No Keys'}</strong></article>
-          </div>}
-          {binanceEditorOpen && <form className="binance-connect-grid compact" onSubmit={event => { event.preventDefault(); saveBinanceConnection(); }}>
-            <label>
-              <span>API Key</span>
-              <div className="password-field">
-                <input value={binanceApiKey} onChange={event => setBinanceApiKey(event.target.value)} placeholder="Binance API key" type={binanceApiVisible ? 'text' : 'password'} autoComplete="off" />
-                <button type="button" onClick={() => setBinanceApiVisible(value => !value)} aria-label={binanceApiVisible ? 'Hide API key' : 'Show API key'}>
-                  {binanceApiVisible ? <EyeOff size={17} /> : <Eye size={17} />}
-                </button>
+          <div className="bx-layout">
+            <aside className="bx-steps">
+              <h3>Setup steps</h3>
+              <div className={`bx-step ${binanceConnection.saved || binanceConnection.connected ? 'done' : 'now'}`}>
+                <span className="bx-num">{binanceConnection.saved || binanceConnection.connected ? '✓' : '1'}</span>
+                <div><strong>Create API key</strong><small>In Binance API Management</small></div>
               </div>
-            </label>
-            <label>
-              <span>Secret Key</span>
-              <div className="password-field">
-                <input value={binanceSecretKey} onChange={event => setBinanceSecretKey(event.target.value)} placeholder="Binance secret key" type={binanceSecretVisible ? 'text' : 'password'} autoComplete="off" />
-                <button type="button" onClick={() => setBinanceSecretVisible(value => !value)} aria-label={binanceSecretVisible ? 'Hide secret key' : 'Show secret key'}>
-                  {binanceSecretVisible ? <EyeOff size={17} /> : <Eye size={17} />}
-                </button>
+              <div className={`bx-step ${binanceEditorOpen ? 'now' : binanceConnection.saved || binanceConnection.connected ? 'done' : ''}`}>
+                <span className="bx-num">{!binanceEditorOpen && (binanceConnection.saved || binanceConnection.connected) ? '✓' : '2'}</span>
+                <div><strong>Paste keys</strong><small>API key and secret, then save</small></div>
               </div>
-            </label>
-            <div className="binance-connect-actions">
-              <button type="submit">Save</button>
-              <button type="button" className="ghost" onClick={() => setBinanceEditorOpen(false)}>Cancel</button>
+              <div className={`bx-step ${binanceConnection.connected ? 'done' : binanceConnection.saved ? 'now' : ''}`}>
+                <span className="bx-num">{binanceConnection.connected ? '✓' : '3'}</span>
+                <div><strong>Verify</strong><small>Keys are checked with Binance</small></div>
+              </div>
+            </aside>
+            <div className="bx-main">
+              {!binanceEditorOpen && <>
+                <h3>Current keys</h3>
+                <div className="bx-stats">
+                  <article><span>Fingerprint</span><strong>{binanceConnection.keyFingerprint ?? '-'}</strong></article>
+                  <article><span>Last verified</span><strong>{binanceConnection.verifiedAt ? entryTime(binanceConnection.verifiedAt) : '-'}</strong></article>
+                  <article><span>State</span><strong>{binanceConnection.connected ? 'Verified' : binanceConnection.saved ? 'Save Only' : 'No Keys'}</strong></article>
+                </div>
+                <div className="bx-actions">
+                  {binanceConnection.saved && <button type="button" className="ghost" onClick={disconnectBinanceConnection}>Disconnect</button>}
+                  <button type="button" onClick={openBinanceEditor}>{binanceConnection.saved ? 'Replace Keys' : 'Connect Binance'}</button>
+                </div>
+              </>}
+              {binanceEditorOpen && <form onSubmit={event => { event.preventDefault(); saveBinanceConnection(); }}>
+                <h3>Enter your keys</h3>
+                <div className="bx-fields">
+                  <label>
+                    <span>API Key</span>
+                    <div className="password-field">
+                      <input value={binanceApiKey} onChange={event => setBinanceApiKey(event.target.value)} placeholder="Binance API key" type={binanceApiVisible ? 'text' : 'password'} autoComplete="off" />
+                      <button type="button" onClick={() => setBinanceApiVisible(value => !value)} aria-label={binanceApiVisible ? 'Hide API key' : 'Show API key'}>
+                        {binanceApiVisible ? <EyeOff size={17} /> : <Eye size={17} />}
+                      </button>
+                    </div>
+                  </label>
+                  <label>
+                    <span>Secret Key</span>
+                    <div className="password-field">
+                      <input value={binanceSecretKey} onChange={event => setBinanceSecretKey(event.target.value)} placeholder="Binance secret key" type={binanceSecretVisible ? 'text' : 'password'} autoComplete="off" />
+                      <button type="button" onClick={() => setBinanceSecretVisible(value => !value)} aria-label={binanceSecretVisible ? 'Hide secret key' : 'Show secret key'}>
+                        {binanceSecretVisible ? <EyeOff size={17} /> : <Eye size={17} />}
+                      </button>
+                    </div>
+                  </label>
+                </div>
+                <div className="bx-chips">
+                  <span className="bx-chip">Reading</span>
+                  <span className="bx-chip">Spot &amp; Margin Trading</span>
+                  <span className="bx-chip off">Withdrawals must be off</span>
+                </div>
+                <div className="bx-actions">
+                  <small className="bx-note">Verified = checked with Binance · Save only = stored, not checked</small>
+                  <div className="bx-buttons">
+                    <button type="button" className="ghost" onClick={() => setBinanceEditorOpen(false)}>Cancel</button>
+                    <button type="submit">Save</button>
+                  </div>
+                </div>
+              </form>}
+              <small className="bx-note bx-links">
+                Create keys from <a href="https://www.binance.com/en/my/settings/api-management" target="_blank" rel="noopener noreferrer">Binance API Management</a>. Enable Reading and Spot &amp; Margin Trading, and keep Withdrawals disabled.
+              </small>
+              {binanceMessage && <small className="binance-connect-note">{binanceMessage}</small>}
             </div>
-          </form>}
-          <div className="binance-admin-actions">
-            <small className="binance-connect-note">
-              <b>Tip:</b> Enable Reading and Spot &amp; Margin Trading. Keep Withdrawals disabled. Create keys from <a href="https://www.binance.com/en/my/settings/api-management" target="_blank" rel="noopener noreferrer">Binance API Management</a>. <b>Verified:</b> keys checked with Binance and ready. <b>Save Only:</b> keys saved but not verified yet.
-            </small>
-            {!binanceEditorOpen && <button type="button" onClick={openBinanceEditor}>{binanceConnection.saved ? 'Replace Keys' : 'Connect Binance'}</button>}
-            {binanceConnection.saved && !binanceEditorOpen && <button type="button" className="ghost" onClick={disconnectBinanceConnection}>Disconnect</button>}
           </div>
-          {binanceMessage && <small className="binance-connect-note">{binanceMessage}</small>}
         </section>}
         {false && <section className="telegram-delivery-panel">
           <div>
