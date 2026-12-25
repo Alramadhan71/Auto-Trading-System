@@ -6376,8 +6376,21 @@ async function captureTelegramSnapshot(id: string): Promise<Buffer> {
   }
 }
 
-async function generateTelegramChartImage(spec: TelegramChartSpec): Promise<Buffer> {
-  // Binance rate-limits public klines; retry with a growing pause before giving up and sending text only.
+// Keeps the last 20 chart images that were built for Telegram, so a bad picture can be inspected exactly as it was sent.
+function saveChartDebugImage(spec: TelegramChartSpec, png: Buffer) {
+  try {
+    const dir = path.join(DATA_DIR, 'chart-debug');
+    fs.mkdirSync(dir, { recursive: true });
+    const name = `${spec.tradeId.replace('#', '')}-${spec.symbol}-${spec.timeframe}-${Date.now()}.png`;
+    fs.writeFileSync(path.join(dir, name), png);
+    const files = fs.readdirSync(dir).sort();
+    for (const file of files.slice(0, Math.max(0, files.length - 20))) fs.unlinkSync(path.join(dir, file));
+  } catch (error) {
+    console.warn('[chart-debug] could not save chart image:', error instanceof Error ? error.message : error);
+  }
+}
+
+async function generateTelegramChartImage(spec: TelegramChartSpec): Promise<Buffer> {  // Binance rate-limits public klines; retry with a growing pause before giving up and sending text only.
   let all: Candle[] = [];
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
@@ -6399,7 +6412,9 @@ async function generateTelegramChartImage(spec: TelegramChartSpec): Promise<Buff
     expiresAt: Date.now() + 120_000
   });
   try {
-    return await captureTelegramSnapshot(id);
+    const png = await captureTelegramSnapshot(id);
+    saveChartDebugImage(spec, png);
+    return png;
   } finally {
     TELEGRAM_SNAPSHOTS.delete(id);
   }
