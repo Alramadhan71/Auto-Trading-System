@@ -494,10 +494,6 @@ const HOT_SCAN_SIZE: Record<Timeframe, number> = {
   '4h': 10,
   '1d': 8
 };
-const MIN_SCAN_QUOTE_VOLUME_USDT: Record<TradingVenue, number> = {
-  spot: 250_000,
-  futures: 750_000
-};
 const TICKER_SNAPSHOT_REFRESH_MS = 10_000;
 const SCAN_TICKER_STALE_MS = 90_000;
 const CANDLE_CACHE_TTL_MS: Record<Timeframe, number> = {
@@ -4750,8 +4746,6 @@ const LEDGER_RECENT_STRATEGY_GATE = {
   minAveragePnlPct: -0.35
 };
 
-let spotLongMarketGateCache: { checkedAt: number; allowed: boolean } | null = null;
-const directionalMarketGateCache = new Map<string, { checkedAt: number; allowed: boolean }>();
 
 function getRangeStartForKey(range: string, customFrom?: string) {
   const now = Date.now();
@@ -7106,56 +7100,6 @@ function lookup24hNetPnlLabel(idLabel: string) {
   return `${netPnl >= 0 ? '+' : ''}${netPnl.toFixed(2)}%`;
 }
 
-function isMacroUptrend(candles: Candle[]) {
-  if (candles.length < 50) return false;
-  const closes = candles.map(candle => candle.close);
-  const lastClose = closes.at(-1) ?? 0;
-  const ema21 = ema(closes, 21);
-  const ema50 = ema(closes, 50);
-  return lastClose > ema21 && ema21 > ema50;
-}
-
-function isMacroDowntrend(candles: Candle[]) {
-  if (candles.length < 50) return false;
-  const closes = candles.map(candle => candle.close);
-  const lastClose = closes.at(-1) ?? 0;
-  const ema21 = ema(closes, 21);
-  const ema50 = ema(closes, 50);
-  return lastClose < ema21 && ema21 < ema50;
-}
-
-async function isDirectionalMarketSupportive(side: Side, market: TradingVenue) {
-  const key = `${market}:${side}`;
-  const cached = directionalMarketGateCache.get(key);
-  if (cached && Date.now() - cached.checkedAt < 5 * 60_000) return cached.allowed;
-  const [btc1h, btc4h, eth1h, eth4h] = await Promise.all([
-    fetchCandles('BTCUSDT', '1h', market, 80).catch(() => []),
-    fetchCandles('BTCUSDT', '4h', market, 80).catch(() => []),
-    fetchCandles('ETHUSDT', '1h', market, 80).catch(() => []),
-    fetchCandles('ETHUSDT', '4h', market, 80).catch(() => [])
-  ]);
-  const upVotes = [btc1h, btc4h, eth1h, eth4h].filter(isMacroUptrend).length;
-  const downVotes = [btc1h, btc4h, eth1h, eth4h].filter(isMacroDowntrend).length;
-  const allowed = side === 'LONG'
-    ? upVotes >= 1 && downVotes < 3
-    : downVotes >= 1 && upVotes < 3;
-  directionalMarketGateCache.set(key, { checkedAt: Date.now(), allowed });
-  return allowed;
-}
-
-async function isSpotLongMarketSupportive() {
-  if (spotLongMarketGateCache && Date.now() - spotLongMarketGateCache.checkedAt < 5 * 60_000) {
-    return spotLongMarketGateCache.allowed;
-  }
-  const [btcCandles, ethCandles] = await Promise.all([
-    fetchCandles('BTCUSDT', '1h', 'spot', 80).catch(() => []),
-    fetchCandles('ETHUSDT', '1h', 'spot', 80).catch(() => [])
-  ]);
-  const allowed = isMacroUptrend(btcCandles) || isMacroUptrend(ethCandles);
-  spotLongMarketGateCache = { checkedAt: Date.now(), allowed };
-  return allowed;
-}
-
 async function scanMarket() {
   if (scanRunning || selectedStrategies.size === 0 || selectedTimeframes.size === 0) return;
   scanRunning = true;
@@ -7271,11 +7215,9 @@ function getRotatingScanUniverse(source: Map<string, PriceTicker>, market: Tradi
   const tradableSymbols = new Set((market === 'futures' ? futuresSymbols : symbols).map(symbol => symbol.symbol));
   return [...source.values()]
     .filter(ticker => {
-      const featured = FEATURED_LIVE_SYMBOLS.includes(ticker.symbol);
       return ticker.symbol.endsWith('USDT')
         && (tradableSymbols.size === 0 || tradableSymbols.has(ticker.symbol))
-        && ticker.price > 0
-        && (featured || ticker.quoteVolume >= MIN_SCAN_QUOTE_VOLUME_USDT[market]);
+        && ticker.price > 0;
     })
     .sort((left, right) => scanPriorityScore(right, market) - scanPriorityScore(left, market) || left.symbol.localeCompare(right.symbol));
 }
