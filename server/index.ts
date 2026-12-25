@@ -6299,13 +6299,34 @@ function buildSignalChartSpec(signal: TradeSignal, status: 'ENTRY' | 'WIN' | 'LO
   };
 }
 
-async function fetchTelegramChartCandles(spec: TelegramChartSpec): Promise<Candle[]> {
-  const step = BACKTEST_STEP_MS[spec.timeframe] ?? 60_000;
+// Candle cache for chart images: repeated requests for the same window reuse data instead of hitting Binance again.
+// Bounded: at most KLINE_CACHE_MAX entries, each kept for KLINE_CACHE_TTL_MS, oldest removed first.
+const KLINE_CACHE_MAX = 300;
+const KLINE_CACHE_TTL_MS = 60_000;
+const klineCache = new Map<string, { at: number; candles: Candle[] }>();
+
+async function fetchCachedKlines(market: TradingVenue, symbol: string, timeframe: Timeframe, from: number, to: number): Promise<Candle[]> {
+  const step = BACKTEST_STEP_MS[timeframe] ?? 60_000;
+  const key = `${market}|${symbol}|${timeframe}|${Math.floor(from / step)}|${Math.floor(to / step)}`;
+  const hit = klineCache.get(key);
+  if (hit && Date.now() - hit.at < KLINE_CACHE_TTL_MS) return hit.candles;
+  const candles = await fetchBinanceKlinesRange(market, symbol, timeframe, from, to);
+  klineCache.delete(key);
+  klineCache.set(key, { at: Date.now(), candles });
+  while (klineCache.size > KLINE_CACHE_MAX) {
+    const oldest = klineCache.keys().next().value;
+    if (oldest === undefined) break;
+    klineCache.delete(oldest);
+  }
+  return candles;
+}
+
+async function fetchTelegramChartCandles(spec: TelegramChartSpec): Promise<Candle[]> {  const step = BACKTEST_STEP_MS[spec.timeframe] ?? 60_000;
   const from = spec.openedAt - 240 * step;
   const to = (spec.closedAt ?? Date.now()) + 20 * step;
-  if (spec.timeframe !== '10m') return fetchBinanceKlinesRange(spec.market, spec.symbol, spec.timeframe, from, to);
+  if (spec.timeframe !== '10m') return fetchCachedKlines(spec.market, spec.symbol, spec.timeframe, from, to);
   // Binance has no 10m interval: build it from 5m pairs.
-  const fives = await fetchBinanceKlinesRange(spec.market, spec.symbol, '5m', from, to);
+  const fives = await fetchCachedKlines(spec.market, spec.symbol, '5m', from, to);
   const out: Candle[] = [];
   for (let i = 0; i + 1 < fives.length; i += 2) {
     const a = fives[i];
@@ -6356,7 +6377,17 @@ async function captureTelegramSnapshot(id: string): Promise<Buffer> {
 }
 
 async function generateTelegramChartImage(spec: TelegramChartSpec): Promise<Buffer> {
-  const all = await fetchTelegramChartCandles(spec);
+  // Binance rate-limits public klines; retry with a growing pause before giving up and sending text only.
+  let all: Candle[] = [];
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try {
+      all = await fetchTelegramChartCandles(spec);
+      break;
+    } catch (error) {
+      if (attempt === 3) throw error;
+      await new Promise(resolve => setTimeout(resolve, 4000 * (attempt + 1)));
+    }
+  }
   const candles = telegramSnapshotWindow(all, spec);
   if (candles.length < 5) throw new Error('Not enough candles for the chart.');
   const id = crypto.randomUUID();
