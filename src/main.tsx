@@ -776,8 +776,8 @@ type DemoAccountTrade = {
   closedAt?: number; closePrice?: number; pnlPct?: number; markPrice?: number; livePnlPct?: number;
 };
 type DemoAccountView = {
-  strategyId: string; strategyName: string; risk: Risk; startingUsdt: number; balanceUsdt: number;
-  equityUsdt: number; openPnlUsdt: number; settings: DemoServerSettings; trades: DemoAccountTrade[]; updatedAt: number;
+  pageId: string; startingUsdt: number; balanceUsdt: number; equityUsdt: number; openPnlUsdt: number;
+  settings: DemoServerSettings; trades: DemoAccountTrade[]; updatedAt: number;
 };
 // Rows for the demo table and summaries, built from the profile's own paper account (not the shared signal list).
 function demoAccountRows(account: DemoAccountView | undefined): SignalTradeRow[] {
@@ -7754,10 +7754,10 @@ function DashboardPage({
     const timer = window.setInterval(load, 3000);
     return () => { active = false; window.clearInterval(timer); };
   }, []);
-  // One demo page per enabled strategy, generated from the strategy list.
-  const demoExperiments = useMemo(() => stats.map(item => ({ id: item.strategyId, name: item.name })), [stats]);
+  // One demo page per enabled strategy: Demo Trading 1..N.
+  const demoExperiments = useMemo(() => stats.map((_, index) => ({ id: `demo-${index + 1}`, name: `Demo Trading ${index + 1}` })), [stats]);
   const simulationNavItems = useMemo<{ id: SimulationViewId; name: string }[]>(() => [{ id: 'compare', name: 'Overview' }, ...demoExperiments], [demoExperiments]);
-  // Pushes each strategy page's settings to the server, so its paper account trades what the page shows.
+  // Pushes each demo page's settings to the server, so its paper account trades what the page shows.
   const demoSettingsSentRef = useRef<Record<string, string>>({});
   useEffect(() => {
     for (const experiment of demoExperiments) {
@@ -7766,6 +7766,7 @@ function DashboardPage({
         scope: config.scope,
         coins: config.coins,
         timeframes: config.timeframes,
+        strategyIds: config.strategyIds,
         running: config.runs.length > 0 && config.runs[config.runs.length - 1].to === undefined
       });
       if (demoSettingsSentRef.current[experiment.id] === body) continue;
@@ -7792,7 +7793,7 @@ function DashboardPage({
   const applyAllDemo = () => {
     setDemoSettings(prev => {
       const next = { ...prev };
-      for (const experiment of demoExperiments) next[experiment.id] = { ...demoSettingsFor(prev, experiment.id), scope: 'all', coins: [], timeframes: [] };
+      for (const experiment of demoExperiments) next[experiment.id] = { ...demoSettingsFor(prev, experiment.id), scope: 'all', coins: [], timeframes: [], strategyIds: [] };
       return next;
     });
   };
@@ -7896,7 +7897,7 @@ function DashboardPage({
         </div>
         {dashboardWorkspaceTab === 'options' && <SimulationProfiles stats={stats} signals={signals} dashboard={dashboard} selected={selected} />}
         {dashboardWorkspaceTab === 'routing' && <SignalRoutingPreview signals={signals} stats={stats} />}
-        {dashboardWorkspaceTab === 'compare' && <SimulationCompare demoAccounts={demoAccounts} demoSettings={demoSettings} experiments={demoExperiments} onOpen={openDemoProfile} onAll={applyAllDemo} onDistribute={setDistributeDemo} />}
+        {dashboardWorkspaceTab === 'compare' && <SimulationCompare demoAccounts={demoAccounts} demoSettings={demoSettings} experiments={demoExperiments} stats={stats} onOpen={openDemoProfile} onAll={applyAllDemo} onDistribute={setDistributeDemo} />}
         {(['ledger', 'performance', 'notifications'].includes(dashboardWorkspaceTab)) && <PerformanceChart
           stats={stats}
           signals={signals}
@@ -7991,55 +7992,33 @@ function SignalRoutingPreview({ signals, stats }: { signals: Signal[]; stats: St
   </section>;
 }
 
-function SimulationCompare({ demoAccounts, demoSettings, experiments, onOpen, onAll, onDistribute }: { demoAccounts: DemoAccountView[]; demoSettings: DemoSettingsMap; experiments: { id: string; name: string }[]; onOpen: (id: string) => void; onAll: () => void; onDistribute: (on: boolean) => void }) {
+function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onOpen, onAll, onDistribute }: { demoAccounts: DemoAccountView[]; demoSettings: DemoSettingsMap; experiments: { id: string; name: string }[]; stats: Stat[]; onOpen: (id: string) => void; onAll: () => void; onDistribute: (on: boolean) => void }) {
   const cards = useMemo(() => experiments.map(experiment => {
-    const account = demoAccounts.find(item => item.strategyId === experiment.id);
+    const account = demoAccounts.find(item => item.pageId === experiment.id);
     const rows = demoAccountRows(account);
     const cfg = demoSettingsFor(demoSettings, experiment.id);
     const running = cfg.runs.length > 0 && cfg.runs[cfg.runs.length - 1].to === undefined;
     const starting = account?.startingUsdt ?? DEMO_CAPITAL_USDT;
     const equity = account?.equityUsdt ?? starting;
-    return { experiment, account, rows, cfg, running, equity, netPct: (equity - starting) / starting * 100 };
-  }), [experiments, demoAccounts, demoSettings]);
-  const totals = useMemo(() => {
-    const starting = experiments.length * DEMO_CAPITAL_USDT;
-    const equity = cards.reduce((sum, card) => sum + card.equity, 0);
-    const allRows = cards.flatMap(card => card.rows);
-    return {
-      starting,
-      equity,
-      netUsd: equity - starting,
-      netPct: starting > 0 ? (equity - starting) / starting * 100 : 0,
-      trades: allRows.length,
-      open: allRows.filter(row => row.status === 'OPEN').length,
-      wins: allRows.filter(row => row.status === 'WIN').length,
-      losses: allRows.filter(row => row.status === 'LOSS').length
-    };
-  }, [cards, experiments]);
+    // A page that selects exactly one strategy shows that strategy's name as its title.
+    const single = cfg.strategyIds.length === 1 ? stats.find(item => item.strategyId === cfg.strategyIds[0])?.name : undefined;
+    return { experiment, account, rows, cfg, running, equity, netPct: (equity - starting) / starting * 100, title: single ?? experiment.name };
+  }), [experiments, demoAccounts, demoSettings, stats]);
   const allRunning = cards.length > 0 && cards.every(card => card.running);
   const signedPct = (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`;
   const signedUsd = (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(2)} USDT`;
   return <section className="simulation-compare-panel">
     <div className="section-title compact dashboard-section-title"><h2>Overview</h2></div>
-    <div className="demo-overview-totals">
-      <article className="demo-overview-total is-main">
-        <span>Total demo capital</span>
-        <strong>{`${totals.equity.toFixed(2)} USDT`}</strong>
-        <small className={totals.netUsd >= 0 ? 'good' : 'bad'}>{`${signedUsd(totals.netUsd)} · ${signedPct(totals.netPct)}`}</small>
-      </article>
-      <article className="demo-overview-total"><span>Starting capital</span><strong>{`${totals.starting.toLocaleString('en-US')} USDT`}</strong></article>
-      <article className="demo-overview-total"><span>Trades</span><strong>{totals.trades}</strong></article>
-      <article className="demo-overview-total"><span>Open</span><strong>{totals.open}</strong></article>
-      <article className="demo-overview-total"><span>Wins / Losses</span><strong><b className="good">{totals.wins}</b> / <b className="bad">{totals.losses}</b></strong></article>
-    </div>
     <div className="demo-overview-controls">
-      <button type="button" className="demo-control-button" onClick={onAll}>All coins · All timeframes</button>
+      <button type="button" className="demo-control-button" onClick={onAll}>All coins · All strategies · All timeframes</button>
       <button type="button" className={`demo-control-button${allRunning ? ' active' : ''}`} onClick={() => onDistribute(!allRunning)}>{allRunning ? 'Stop distribution' : 'Distribute strategies'}</button>
     </div>
     <div className="simulation-compare-grid">
-      {cards.map(({ experiment, account, rows, cfg, running, equity, netPct }) => {
+      {cards.map(({ experiment, account, rows, cfg, running, equity, netPct, title }) => {
         const pnl = summarizeTradeRowPnl(rows);
         const openUsd = account?.openPnlUsdt ?? 0;
+        const wins = rows.filter(row => row.status === 'WIN').length;
+        const losses = rows.filter(row => row.status === 'LOSS').length;
         const coinLabel = cfg.scope === 'all' ? 'All coins' : (cfg.coins[0] ?? 'No coin');
         const timeframeLabel = cfg.timeframes.length ? cfg.timeframes.join(' · ') : 'All timeframes';
         return <article
@@ -8051,24 +8030,24 @@ function SimulationCompare({ demoAccounts, demoSettings, experiments, onOpen, on
           onKeyDown={event => { if (event.key === 'Enter') onOpen(experiment.id); }}
         >
           <header className="sim-card-head">
-            <strong>{experiment.name}</strong>
+            <strong>{title}</strong>
             <em className={running ? 'live' : ''}>{running ? 'Running' : 'Stopped'}</em>
           </header>
-          <div className="sim-card-net">
-            <small>Total capital</small>
-            <strong>{`${equity.toFixed(2)} USDT`}</strong>
-            <span className={netPct >= 0 ? 'good' : 'bad'}>{signedPct(netPct)}</span>
+          <div className="sim-card-hero">
+            <div><small>Total capital</small><strong>{`${equity.toFixed(2)} USDT`}</strong></div>
+            <span className="sim-card-divider" aria-hidden="true" />
+            <div><small>Net PnL</small><strong className={netPct >= 0 ? 'good' : 'bad'}>{signedPct(netPct)}</strong></div>
           </div>
-          <dl className="sim-card-stats">
+          <dl className="sim-card-lines">
             <div><dt>Open PnL</dt><dd className={openUsd >= 0 ? 'good' : 'bad'}>{signedUsd(openUsd)}</dd></div>
             <div><dt>Closed PnL</dt><dd className={pnl.closedPnl >= 0 ? 'good' : 'bad'}>{formatSignedPct(pnl.closedPnl)}</dd></div>
             <div><dt>Trades</dt><dd>{rows.length}</dd></div>
-            <div><dt>Wins / Losses</dt><dd><i className="good">{rows.filter(row => row.status === 'WIN').length}</i> / <i className="bad">{rows.filter(row => row.status === 'LOSS').length}</i></dd></div>
+            <div><dt>Wins</dt><dd className="good">{wins}</dd></div>
+            <div><dt>Losses</dt><dd className="bad">{losses}</dd></div>
           </dl>
           <div className="sim-card-chips">
             <span className="sim-chip">{coinLabel}</span>
             <span className="sim-chip">{timeframeLabel}</span>
-            <span className={`sim-chip risk-${account?.risk ?? 'medium'}`}>{`Risk: ${account?.risk ?? '-'}`}</span>
           </div>
         </article>;
       })}
@@ -8726,7 +8705,7 @@ function signalRowsToTradeViews(rows: SignalTradeRow[]): BacktestTradeView[] {
 }
 
 // One demo profile: run control, settings in backtest order, summary cards and the backtest-style trade table.
-function DemoProfileView({ name, strategyId, account, rows, settings, onSettingsChange, stats }: { name: string; strategyId: string; account: DemoAccountView | undefined; rows: SignalTradeRow[]; settings: DemoProfileSettings; onSettingsChange: (patch: Partial<DemoProfileSettings>) => void; stats: Stat[] }) {
+function DemoProfileView({ name, pageId, account, rows, settings, onSettingsChange, stats }: { name: string; pageId: string; account: DemoAccountView | undefined; rows: SignalTradeRow[]; settings: DemoProfileSettings; onSettingsChange: (patch: Partial<DemoProfileSettings>) => void; stats: Stat[] }) {
   const [chart, setChart] = useState<{ trades: BacktestTradeView[]; focus: BacktestTradeView | null; timeframe: BacktestTimeframe } | null>(null);
   const [universe, setUniverse] = useState<string[]>([]);
   useEffect(() => {
@@ -8766,15 +8745,14 @@ function DemoProfileView({ name, strategyId, account, rows, settings, onSettings
   const signedPct = (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`;
   const signedUsd = (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(2)} USDT`;
   const coinOptions = universe.length ? universe : [...new Set(rows.map(row => row.symbol))].sort();
-  const meta = stats.find(item => item.strategyId === strategyId);
   const runReset = async () => {
     setResetBusy(true);
     setResetError('');
     try {
-      await api<{ ok: boolean }>(`/api/demo/accounts/${encodeURIComponent(strategyId)}/reset`, { method: 'POST' });
+      await api<{ ok: boolean }>(`/api/demo/accounts/${encodeURIComponent(pageId)}/reset`, { method: 'POST' });
       // Settings go back to defaults, written straight to storage so the reload cannot race the state update.
       const savedSettings = loadDemoSettings();
-      savedSettings[strategyId] = { ...defaultDemoProfileSettings };
+      savedSettings[pageId] = { ...defaultDemoProfileSettings };
       localStorage.setItem(DEMO_SETTINGS_KEY, JSON.stringify(savedSettings));
       window.location.reload();
     } catch (error) {
@@ -8792,7 +8770,7 @@ function DemoProfileView({ name, strategyId, account, rows, settings, onSettings
           </div>
           <button type="button" onClick={() => setResetOpen(false)}>Close</button>
         </header>
-        <p>This permanently deletes this strategy's paper trades, resets its capital to 1,000 USDT and its settings to the defaults. Other strategies and real Binance trades are not affected. This cannot be undone.</p>
+        <p>This permanently deletes this page's paper trades, resets its capital to 1,000 USDT and its settings to the defaults. Other pages and real Binance trades are not affected. This cannot be undone.</p>
         {resetError && <p className="bad">{resetError}</p>}
         <div className="confirm-modal-actions">
           <button type="button" className="ghost" onClick={() => setResetOpen(false)} disabled={resetBusy}>Cancel</button>
@@ -8804,18 +8782,17 @@ function DemoProfileView({ name, strategyId, account, rows, settings, onSettings
       <div>
         <span className="demo-profile-kicker">Demo profile</span>
         <h2>{name}</h2>
-        {meta && <div className="sim-card-chips"><span className={`sim-chip risk-${meta.risk}`}>{`Risk: ${meta.risk}`}</span></div>}
       </div>
       <div className="demo-run-control">
         <span className={`demo-run-status ${running ? 'live' : ''}`}>{running ? `Running since ${backtestDate(lastRun.from)}` : 'Stopped'}</span>
         <button type="button" className={`demo-run-button ${running ? 'stop' : ''}`} onClick={toggleRun}>{running ? 'Stop demo' : 'Run demo'}</button>
-        <button type="button" className="demo-reset-button" disabled={rows.length === 0} title={rows.length === 0 ? 'No trades to delete' : 'Delete this strategy\'s trades and reset its settings'} onClick={() => setResetOpen(true)}>Reset profile</button>
+        <button type="button" className="demo-reset-button" disabled={rows.length === 0} title={rows.length === 0 ? 'No trades to delete' : 'Delete this page\'s trades and reset its settings'} onClick={() => setResetOpen(true)}>Reset profile</button>
       </div>
     </div>
     <section className="demo-settings-panel">
       <div className="demo-settings-head">
         <div>
-          <span>Total demo capital</span>
+          <span>Total Demo Capital</span>
           <strong>{`${equity.toFixed(2)} USDT`}</strong>
           <small className={netUsd >= 0 ? 'good' : 'bad'}>{`${signedUsd(netUsd)} · ${signedPct(netPct)}`}</small>
         </div>
@@ -8827,6 +8804,7 @@ function DemoProfileView({ name, strategyId, account, rows, settings, onSettings
           ? <BacktestSymbolPicker value={settings.coins[0] ?? 'BTCUSDT'} options={coinOptions} onChange={symbol => onSettingsChange({ coins: [symbol] })} />
           : <BacktestCoinsPicker coins={coinOptions} />}
         <BacktestMultiSelect<Timeframe> label="Timeframes" options={DEMO_TIMEFRAMES.map(item => ({ value: item, label: item }))} selected={settings.timeframes} onChange={timeframes => onSettingsChange({ timeframes })} allLabel="All timeframes" />
+        <BacktestMultiSelect<string> label="Strategies" options={stats.map(item => ({ value: item.strategyId, label: item.name }))} selected={settings.strategyIds} onChange={strategyIds => onSettingsChange({ strategyIds })} allLabel="All strategies" />
       </div>
     </section>
     <div className="backtest-result">
@@ -9074,7 +9052,7 @@ function PerformanceChart({
   }), [metricRows]);
   const metricPnlCards = useMemo(() => summarizeTradeRowPnl(metricRows), [metricRows]);
   const acceptedLedgerPnlCards = useMemo(() => summarizeTradeRowPnl(acceptedTradeRows), [acceptedTradeRows]);
-  const activeSimulationExperiment = { name: stats.find(item => item.strategyId === simulationLedgerId)?.name ?? 'Demo Trading' };
+  const activeSimulationExperiment = { name: `Demo Trading ${simulationLedgerId.replace('demo-', '')}` };
   const hasExperimentSimulationControls = simulationLedgerId !== 'all-strategies';
   const performanceRows = useMemo(() => performanceSignals.map(signal => {
     const marketPrice = tickers.get(signal.symbol)?.price;
@@ -9251,7 +9229,7 @@ function PerformanceChart({
     return () => window.clearTimeout(timer);
   }, [ledgerSimulationDraft, ledgerSimulationSettings]);
   if (dashboardView === 'ledger' && activeDemoSettings && simulationLedgerId !== 'all-strategies') {
-    return <DemoProfileView name={stats.find(item => item.strategyId === simulationLedgerId)?.name ?? 'Demo Trading'} strategyId={simulationLedgerId} account={(demoAccounts ?? []).find(account => account.strategyId === simulationLedgerId)} rows={demoAccountRows((demoAccounts ?? []).find(account => account.strategyId === simulationLedgerId))} settings={activeDemoSettings} onSettingsChange={updateDemoSettings} stats={stats} />;
+    return <DemoProfileView name={`Demo Trading ${simulationLedgerId.replace('demo-', '')}`} pageId={simulationLedgerId} account={(demoAccounts ?? []).find(account => account.pageId === simulationLedgerId)} rows={demoAccountRows((demoAccounts ?? []).find(account => account.pageId === simulationLedgerId))} settings={activeDemoSettings} onSettingsChange={updateDemoSettings} stats={stats} />;
   }
   return <section className="panel performance-command" id="performance-command" ref={performanceCommandRef}>
     {showPerformance && <div className="section-title dashboard-section-title performance-command-head">

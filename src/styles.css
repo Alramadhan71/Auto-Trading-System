@@ -24928,3 +24928,12 @@ body,
 .sim-chip.risk-low { color: var(--success); }
 .sim-chip.risk-medium { color: var(--accent); }
 .sim-chip.risk-high { color: var(--danger); }
+/* ===== Demo overview cards: hero figures, plain lines ===== */
+.sim-card-hero { display: grid; grid-template-columns: 1fr 1px 1fr; gap: 14px; align-items: end; }
+.sim-card-hero small { display: block; font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--soft-text); }
+.sim-card-hero strong { display: block; margin-top: 6px; font-size: 22px; font-weight: 700; white-space: nowrap; }
+.sim-card-divider { background: var(--border); align-self: stretch; }
+.sim-card-lines { display: grid; gap: 7px; margin: 0; padding-top: 12px; border-top: 1px solid var(--border); font-size: 13px; }
+.sim-card-lines div { display: flex; justify-content: space-between; gap: 10px; }
+.sim-card-lines dt { color: var(--soft-text); }
+.sim-card-lines dd { margin: 0; font-weight: 600; }
