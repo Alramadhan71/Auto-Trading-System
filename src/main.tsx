@@ -1811,6 +1811,52 @@ function addTradeLevelLine(
   });
 }
 
+// Back-scroll history: when the visible range reaches the oldest loaded candle, fetch an older page and prepend it.
+type ChartHistoryState = { candles: CandlestickData<UTCTimestamp>[]; loading: boolean; exhausted: boolean };
+const CHART_HISTORY_PAGE = 500;
+const CHART_HISTORY_TRIGGER_BARS = 25;
+
+async function fetchOlderChartCandles(symbol: string, market: MarketMode, interval: string, endMs: number) {
+  const response = await api<{ candles: ChartCandle[] }>(`/api/chart?symbol=${encodeURIComponent(symbol)}&market=${market}&interval=${interval}&limit=${CHART_HISTORY_PAGE}&endTime=${endMs}`);
+  return response.candles.map(candleToChartData);
+}
+
+function attachChartHistory(
+  chart: IChartApi,
+  series: ISeriesApi<'Candlestick'>,
+  history: ChartHistoryState,
+  loadOlder: (endMs: number) => Promise<CandlestickData<UTCTimestamp>[]>,
+  isStale: () => boolean
+) {
+  // Subscribe on the next tick so the initial view setup does not trigger a history load.
+  window.setTimeout(() => {
+    if (isStale()) return;
+    chart.timeScale().subscribeVisibleLogicalRangeChange(range => {
+      if (!range || range.from > CHART_HISTORY_TRIGGER_BARS || history.loading || history.exhausted || history.candles.length === 0) return;
+      history.loading = true;
+      const oldestSeconds = Number(history.candles[0].time);
+      loadOlder(oldestSeconds * 1000 - 1)
+        .then(older => {
+          if (isStale()) return;
+          const known = new Set(history.candles.map(candle => Number(candle.time)));
+          const fresh = older.filter(candle => Number(candle.time) < oldestSeconds && !known.has(Number(candle.time)));
+          if (fresh.length === 0) {
+            history.exhausted = true;
+            return;
+          }
+          const before = chart.timeScale().getVisibleLogicalRange();
+          history.candles = [...fresh, ...history.candles];
+          series.setData(history.candles);
+          if (before) chart.timeScale().setVisibleLogicalRange({ from: before.from + fresh.length, to: before.to + fresh.length });
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          history.loading = false;
+        });
+    });
+  }, 0);
+}
+
 function BinanceLiveChart({
   symbol,
   market,
@@ -1828,6 +1874,7 @@ function BinanceLiveChart({
   const chartRef = useRef<IChartApi | null>(null);
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const lastCandleRef = useRef<CandlestickData<UTCTimestamp> | null>(null);
+  const historyRef = useRef<ChartHistoryState>({ candles: [], loading: false, exhausted: false });
   const pricePrecisionRef = useRef(pricePrecisionFor(latestTicker?.price ?? 1));
   const timeframeRef = useRef(timeframe);
   const chartReadyRef = useRef(false);
@@ -1850,6 +1897,10 @@ function BinanceLiveChart({
     }
     const nextCandle = mergeTickerIntoCandle(lastCandleRef.current, ticker, timeframeRef.current);
     lastCandleRef.current = nextCandle;
+    const history = historyRef.current;
+    const lastLoaded = history.candles.at(-1);
+    if (lastLoaded && Number(lastLoaded.time) === Number(nextCandle.time)) history.candles[history.candles.length - 1] = nextCandle;
+    else if (!lastLoaded || Number(nextCandle.time) > Number(lastLoaded.time)) history.candles.push(nextCandle);
     series.update(nextCandle);
   };
 
@@ -1925,13 +1976,15 @@ function BinanceLiveChart({
       chart.applyOptions({ width: rect.width, height: rect.height });
     });
     resizeObserver.observe(container);
-    api<{ candles: ChartCandle[] }>(`/api/chart?symbol=${encodeURIComponent(symbol)}&market=${market}&interval=${timeframe}&limit=240`)
+    api<{ candles: ChartCandle[] }>(`/api/chart?symbol=${encodeURIComponent(symbol)}&market=${market}&interval=${timeframe}&limit=${CHART_HISTORY_PAGE}`)
       .then(response => {
         if (cancelled) return;
         const data = response.candles.map(candleToChartData);
+        historyRef.current = { candles: data, loading: false, exhausted: false };
         series.setData(data);
         lastCandleRef.current = data.at(-1) ?? null;
-        chart.timeScale().fitContent();
+        chart.timeScale().setVisibleLogicalRange({ from: Math.max(0, data.length - 150), to: data.length + 3 });
+        attachChartHistory(chart, series, historyRef.current, older => fetchOlderChartCandles(symbol, market, timeframe, older), () => cancelled);
         chartReadyRef.current = true;
         if (latestTicker) applyLiveTicker(latestTicker);
         setChartState('ready');
@@ -3874,7 +3927,13 @@ function BacktestChartModal({ trades, timeframe, focus, onClose }: { trades: Bac
       .then(response => {
         if (cancelled) return;
         const candles = response.candles;
-        series.setData(candles.map(candle => ({ time: candle.time as UTCTimestamp, open: candle.open, high: candle.high, low: candle.low, close: candle.close })));
+        const history: ChartHistoryState = {
+          candles: candles.map(candle => ({ time: candle.time as UTCTimestamp, open: candle.open, high: candle.high, low: candle.low, close: candle.close })),
+          loading: false,
+          exhausted: false
+        };
+        series.setData(history.candles);
+        attachChartHistory(chart, series, history, older => fetchOlderChartCandles(symbol, 'spot', timeframe, older), () => cancelled);
         // Each marker sits on the candle that contains the entry or exit moment.
         const candleAt = (ms: number) => {
           const seconds = ms / 1000;

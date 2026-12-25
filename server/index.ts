@@ -1290,6 +1290,8 @@ const signals: TradeSignal[] = [];
 const executionSignals: TradeSignal[] = [];
 const notifications: { id: number; time: number; title: string; message: string; level: 'info' | 'win' | 'loss' }[] = [];
 const candleCache = new Map<string, { fetchedAt: number; candles: Candle[] }>();
+const CANDLE_CACHE_MAX_ENTRIES = 400;
+const CANDLE_HISTORY_MAX_LIMIT = 1000;
 const ledgerSelectionQueue = new Set<number>();
 const scanCursors: Record<TradingVenue, Record<Timeframe, number>> = {
   spot: { '1m': 0, '5m': 0, '10m': 0, '15m': 0, '1h': 0, '2h': 0, '4h': 0, '1d': 0 },
@@ -7248,16 +7250,18 @@ function ensureSymbolUniversesFromTickers() {
   if (repaired) invalidateComputedCaches();
 }
 
-async function fetchCandles(symbol: string, interval: Timeframe, market: TradingVenue, limit = CANDLE_LIMIT_DEFAULT): Promise<Candle[]> {
-  const safeLimit = Math.max(50, Math.min(CANDLE_LIMIT_CHART, Math.floor(limit)));
-  const key = `${market}:${symbol}:${interval}:${safeLimit}`;
+async function fetchCandles(symbol: string, interval: Timeframe, market: TradingVenue, limit = CANDLE_LIMIT_DEFAULT, endTime?: number): Promise<Candle[]> {
+  const safeLimit = Math.max(50, Math.min(CANDLE_HISTORY_MAX_LIMIT, Math.floor(limit)));
+  const safeEndTime = endTime && Number.isFinite(endTime) && endTime > 0 ? Math.floor(endTime) : undefined;
+  const key = `${market}:${symbol}:${interval}:${safeLimit}:${safeEndTime ?? 'latest'}`;
   const cached = candleCache.get(key);
   if (cached && Date.now() - cached.fetchedAt < CANDLE_CACHE_TTL_MS[interval]) return cached.candles;
   const realInterval = interval === '10m' ? '5m' : interval;
   const baseUrl = market === 'futures' ? BINANCE_FUTURES_REST : BINANCE_PUBLIC_REST;
   const path = market === 'futures' ? '/fapi/v1/klines' : '/api/v3/klines';
-  const rawLimit = interval === '10m' ? Math.min(CANDLE_LIMIT_CHART, safeLimit * 2) : safeLimit;
-  const response = await fetch(`${baseUrl}${path}?symbol=${symbol}&interval=${realInterval}&limit=${rawLimit}`, { signal: outboundSignal() });
+  const rawLimit = interval === '10m' ? Math.min(CANDLE_HISTORY_MAX_LIMIT, safeLimit * 2) : safeLimit;
+  const endParam = safeEndTime ? `&endTime=${safeEndTime}` : '';
+  const response = await fetch(`${baseUrl}${path}?symbol=${symbol}&interval=${realInterval}&limit=${rawLimit}${endParam}`, { signal: outboundSignal() });
   if (!response.ok) throw new Error(`Binance klines failed (${response.status})`);
   const rows = await response.json() as unknown[][];
   let candles = rows.map(r => ({
@@ -7284,6 +7288,12 @@ async function fetchCandles(symbol: string, interval: Timeframe, market: Trading
     }, []);
   }
   candleCache.set(key, { fetchedAt: Date.now(), candles });
+  // Bound the cache: history pages accumulate as the user scrolls back, so drop the oldest entries.
+  while (candleCache.size > CANDLE_CACHE_MAX_ENTRIES) {
+    const oldestKey = candleCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    candleCache.delete(oldestKey);
+  }
   return candles;
 }
 
@@ -8460,6 +8470,7 @@ app.get('/api/chart', async (req, res) => {
     const interval = String(req.query.interval ?? '15m').trim() as Timeframe;
     const market = req.query.market === 'futures' ? 'futures' : 'spot';
     const limit = Number(req.query.limit ?? CANDLE_LIMIT_CHART);
+    const endTime = req.query.endTime !== undefined ? Number(req.query.endTime) : undefined;
     if (!symbol) {
       res.status(400).json({ ok: false, message: 'symbol is required' });
       return;
@@ -8468,7 +8479,7 @@ app.get('/api/chart', async (req, res) => {
       res.status(400).json({ ok: false, message: 'unsupported interval' });
       return;
     }
-    const candles = await fetchCandles(symbol, interval, market, limit);
+    const candles = await fetchCandles(symbol, interval, market, limit, endTime);
     res.json({ ok: true, symbol, market, interval, candles });
   } catch (error) {
     res.status(500).json({ ok: false, message: error instanceof Error ? error.message : 'chart fetch failed' });
