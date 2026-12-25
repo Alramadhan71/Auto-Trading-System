@@ -24951,3 +24951,6 @@ body,
 .sim-card-head em::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--soft-text); opacity: 0.5; }
 .sim-card-head em.live { color: var(--success); border-color: color-mix(in srgb, var(--success) 55%, transparent); }
 .sim-card-head em.live::before { background: var(--success); opacity: 1; box-shadow: 0 0 6px var(--success); }
+.demo-overview-controls .demo-start-all.start { background: linear-gradient(180deg, #3ee68a 0%, #22c46f 100%) !important; color: #04140c !important; opacity: 1 !important; }
+.demo-overview-controls .demo-start-all.stop { background: linear-gradient(180deg, #ff6b78 0%, #e23a4b 100%) !important; color: #fff !important; opacity: 1 !important; }
+.demo-overview-controls .demo-start-all:disabled { opacity: 1 !important; cursor: pointer; }
