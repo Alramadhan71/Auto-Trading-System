@@ -9045,6 +9045,35 @@ app.get('/api/portfolio/live-ledger', requireAuth, async (req, res) => {
     res.status(500).json({ ok: false, message: error instanceof Error ? error.message : 'Unable to build live portfolio ledger.' });
   }
 });
+// Permanently deletes demo (spot, paper) trades selected by one demo profile, open ones included:
+// an open demo trade is removed, so it stops being tracked. Real Binance-accepted execution records are never touched.
+app.post('/api/demo/reset', requireAdmin, (req, res) => {
+  const raw = Array.isArray(req.body?.ids) ? req.body.ids : [];
+  if (raw.length > 5000) return res.status(400).json({ ok: false, error: 'Too many trades in one reset.' });
+  const ids = new Set<number>(raw.map((value: unknown) => Number(value)).filter((value: number) => Number.isFinite(value)));
+  if (ids.size === 0) return res.json({ ok: true, deleted: 0, keptLive: 0 });
+
+  let deleted = 0;
+  let keptLive = 0;
+  for (let index = executionSignals.length - 1; index >= 0; index -= 1) {
+    const record = executionSignals[index];
+    const sourceId = record.sourceSignalId ?? record.id;
+    if (!ids.has(sourceId)) continue;
+    if (record.executionStatus === 'live_accepted') { keptLive += 1; continue; }
+    executionSignals.splice(index, 1);
+  }
+  for (let index = signals.length - 1; index >= 0; index -= 1) {
+    const signal = signals[index];
+    if (!ids.has(signal.id) || signal.market === 'futures') continue;
+    signals.splice(index, 1);
+    deleted += 1;
+  }
+  if (deleted > 0 || keptLive > 0) {
+    invalidateComputedCaches();
+    saveState();
+  }
+  res.json({ ok: true, deleted, keptLive });
+});
 app.post('/api/live-rules', requireAdmin, (req, res) => {
   const requested = req.body ?? {};
   const wantsLiveMode = requested.executionMode === 'live';

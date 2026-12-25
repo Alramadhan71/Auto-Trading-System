@@ -24907,3 +24907,7 @@ body,
 .live-rules-sheet .ar-coin-control > * { width: 100%; min-width: 0; }
 .live-rules-sheet .ledger-dropdown-field > span:first-child { display: none; }
 .live-rules-sheet .ar-coin-control .backtest-coins-field .backtest-select-label { display: block; font-size: 11px; color: #8fa0b5; margin-bottom: 4px; }
+/* ---- Demo profile: Reset profile button (outlined red, disabled without trades) ---- */
+.demo-reset-button { height: 38px; padding: 0 16px; border-radius: 9px; border: 1px solid rgba(239, 68, 68, 0.55); background: transparent; color: #f87171; font-weight: 700; font-size: 13px; cursor: pointer; }
+.demo-reset-button:disabled { opacity: 0.4; cursor: not-allowed; }
+.demo-reset-button:not(:disabled):hover { background: rgba(239, 68, 68, 0.08); }

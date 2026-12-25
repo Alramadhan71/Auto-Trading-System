@@ -8559,6 +8559,9 @@ function DemoProfileView({ name, rows, settings, onSettingsChange, stats }: { na
       .then(data => setUniverse(data.universe ?? []))
       .catch(() => setUniverse([]));
   }, []);
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetError, setResetError] = useState('');
   const running = settings.runs.length > 0 && settings.runs[settings.runs.length - 1].to === undefined;
   const toggleRun = () => {
     if (running) {
@@ -8585,7 +8588,41 @@ function DemoProfileView({ name, rows, settings, onSettingsChange, stats }: { na
   const signedUsd = (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(2)} USDT`;
   const coinOptions = universe.length ? universe : [...new Set(rows.map(row => row.symbol))].sort();
   const lastRun = settings.runs[settings.runs.length - 1];
+  const closedTradeIds = rows.map(row => row.id);
+  const runReset = async () => {
+    setResetBusy(true);
+    setResetError('');
+    try {
+      await api<{ ok: boolean; deleted: number; keptOpen: number }>('/api/demo/reset', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ids: closedTradeIds })
+      });
+      onSettingsChange({ ...defaultDemoProfileSettings });
+      window.location.reload();
+    } catch (error) {
+      setResetError(error instanceof Error ? error.message : 'Reset failed.');
+      setResetBusy(false);
+    }
+  };
   return <section className="demo-profile">
+    {resetOpen && <div className="theme-overlay" role="dialog" aria-modal="true">
+      <div className="theme-modal confirm-modal">
+        <header>
+          <div>
+            <span className="eyebrow">Sensitive Action</span>
+            <h3>{`Delete all ${closedTradeIds.length} trades in ${name}?`}</h3>
+          </div>
+          <button type="button" onClick={() => setResetOpen(false)}>Close</button>
+        </header>
+        <p>This permanently deletes the trades of this profile only, and resets its settings to the defaults. Other profiles and real Binance trades are not affected. This cannot be undone.</p>
+        {resetError && <p className="bad">{resetError}</p>}
+        <div className="confirm-modal-actions">
+          <button type="button" className="ghost" onClick={() => setResetOpen(false)} disabled={resetBusy}>Cancel</button>
+          <button type="button" className="danger" onClick={() => void runReset()} disabled={resetBusy}>{resetBusy ? 'Deleting...' : 'Delete'}</button>
+        </div>
+      </div>
+    </div>}
     <div className="demo-profile-head">
       <div>
         <span className="demo-profile-kicker">Demo profile</span>
@@ -8594,6 +8631,7 @@ function DemoProfileView({ name, rows, settings, onSettingsChange, stats }: { na
       <div className="demo-run-control">
         <span className={`demo-run-status ${running ? 'live' : ''}`}>{running ? `Running since ${backtestDate(lastRun.from)}` : 'Stopped'}</span>
         <button type="button" className={`demo-run-button ${running ? 'stop' : ''}`} onClick={toggleRun}>{running ? 'Stop demo' : 'Run demo'}</button>
+        <button type="button" className="demo-reset-button" disabled={rows.length === 0} title={rows.length === 0 ? 'No trades to delete' : 'Delete this profile\'s trades and reset its settings'} onClick={() => setResetOpen(true)}>Reset profile</button>
       </div>
     </div>
     <section className="demo-settings-panel">
