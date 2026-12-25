@@ -10123,7 +10123,7 @@ function TelegramSnapshotPage({ id }: { id: string }) {
       layout: { background: { color: '#0e1626' }, textColor: '#c9d3e3', fontSize: 13 },
       grid: { vertLines: { color: '#1b2638' }, horzLines: { color: '#1b2638' } },
       rightPriceScale: { borderColor: '#263247' },
-      timeScale: { borderColor: '#263247', timeVisible: true, secondsVisible: false },
+      timeScale: { borderColor: '#263247', timeVisible: true, secondsVisible: false, rightOffset: 10 },
       crosshair: { mode: 0 }
     });
     const series = chart.addSeries(CandlestickSeries, {
@@ -10136,7 +10136,7 @@ function TelegramSnapshotPage({ id }: { id: string }) {
       priceFormat: { type: 'price', precision: pricePrecisionFor(spec.entry), minMove: 0.00000001 }
     });
     series.setData(candles.map(candle => ({ time: candle.time as UTCTimestamp, open: candle.open, high: candle.high, low: candle.low, close: candle.close })));
-    addTradeLevelLine(series, spec.entry, 'ENTRY', gold, true);
+    addTradeLevelLine(series, spec.entry, '', gold, true);
     addTradeLevelLine(series, spec.takeProfit, 'TP', up, true);
     addTradeLevelLine(series, spec.stopLoss, 'SL', down, true);
     // Each marker sits on the candle that contains the entry or the exit moment.

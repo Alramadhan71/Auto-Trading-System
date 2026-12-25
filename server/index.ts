@@ -6343,8 +6343,9 @@ function telegramSnapshotWindow(all: Candle[], spec: TelegramChartSpec): Candle[
   const step = BACKTEST_STEP_MS[spec.timeframe] ?? 60_000;
   const entryIndex = Math.max(0, all.findIndex(candle => candle.openTime + step > spec.openedAt));
   const exitIndex = spec.closedAt ? all.findIndex(candle => candle.openTime + step > (spec.closedAt as number)) : -1;
-  // Many candles before the entry so the reader sees why the coin was picked; trimmed to 360 max.
-  const first = Math.max(0, entryIndex - 220);
+  // 90 candles up to the entry (60 on daily) so the recent highs and lows are readable; trimmed to 360 max.
+  const candlesBeforeEntry = spec.timeframe === '1d' ? 59 : 89;
+  const first = Math.max(0, entryIndex - candlesBeforeEntry);
   const last = exitIndex < 0 ? all.length - 1 : Math.min(all.length - 1, exitIndex + 20);
   const window = all.slice(first, last + 1);
   return window.length > 360 ? window.slice(0, 360) : window;
