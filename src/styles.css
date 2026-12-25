@@ -24899,11 +24899,11 @@ body,
 .ar-danger { display: flex; justify-content: space-between; align-items: center; gap: 16px; border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 12px; padding: 16px 18px; margin: 18px 4px 4px; background: rgba(239, 68, 68, 0.04); }
 .ar-danger b { display: block; font-size: 14px; }
 .ar-danger small { display: block; font-size: 12px; color: #8fa0b5; margin-top: 3px; }
-/* ---- Auto-Trade v3: wider dropdowns, no inner label duplicate ---- */
+/* ---- Auto-Trade v4: Strategy and Coins fields share one width (280px), stacked ---- */
+.live-rules-sheet .ar-strategy-control,
+.live-rules-sheet .ar-coin-control { width: 280px; display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
 .live-rules-sheet .ar-strategy-control .ledger-dropdown-field,
-.live-rules-sheet .ar-coin-control .ledger-dropdown-field { width: 300px; }
-.live-rules-sheet .ar-coin-control .ledger-dropdown-field { width: 200px; }
+.live-rules-sheet .ar-coin-control .ledger-dropdown-field,
+.live-rules-sheet .ar-coin-control > * { width: 100%; min-width: 0; }
 .live-rules-sheet .ledger-dropdown-field > span:first-child { display: none; }
-.live-rules-sheet .ar-coin-control { flex-wrap: wrap; justify-content: flex-end; }
-.live-rules-sheet .ar-coin-control .live-rule-input,
-.live-rules-sheet .ar-coin-control .backtest-symbol-picker { min-width: 260px; }
+.live-rules-sheet .ar-coin-control .backtest-coins-field .backtest-select-label { display: block; font-size: 11px; color: #8fa0b5; margin-bottom: 4px; }
