@@ -24885,3 +24885,17 @@ body,
 .th-tabs { display: inline-flex; border: 1px solid rgba(169, 187, 207, 0.22); border-radius: 10px; padding: 3px; background: #0a1320; margin: 0 0 14px; }
 .th-tabs button { padding: 7px 16px; border-radius: 8px; font-size: 13px; color: #8fa0b5; border: 0; background: transparent; }
 .th-tabs button.on { background: #1b2a3d; color: #e6edf5; font-weight: 600; }
+/* ---- Auto-Trade rules: master switch, danger zone, no duplicate values ---- */
+.live-rules-sheet .live-rules-row { grid-template-columns: minmax(0, 1fr) auto !important; }
+.live-rules-sheet .live-rules-row > .live-rules-value { display: none !important; }
+.ar-master { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 16px 4px; border-bottom: 1px solid rgba(169, 187, 207, 0.16); margin-bottom: 4px; }
+.ar-master b { display: block; font-size: 15px; }
+.ar-master small { display: block; font-size: 12px; color: #8fa0b5; margin-top: 3px; }
+.ar-switch { position: relative; width: 52px; height: 30px; border-radius: 999px; border: 0; background: #374151; flex: none; cursor: pointer; transition: background .2s; }
+.ar-switch i { position: absolute; top: 4px; left: 4px; width: 22px; height: 22px; border-radius: 50%; background: #fff; transition: left .2s; }
+.ar-switch.on { background: #22c55e; box-shadow: 0 0 0 3px rgba(34, 197, 94, .15); }
+.ar-switch.on i { left: 26px; }
+.ar-switch:disabled { opacity: .5; cursor: not-allowed; }
+.ar-danger { display: flex; justify-content: space-between; align-items: center; gap: 16px; border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 12px; padding: 16px 18px; margin: 18px 4px 4px; background: rgba(239, 68, 68, 0.04); }
+.ar-danger b { display: block; font-size: 14px; }
+.ar-danger small { display: block; font-size: 12px; color: #8fa0b5; margin-top: 3px; }

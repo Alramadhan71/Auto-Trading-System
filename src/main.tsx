@@ -6900,6 +6900,23 @@ function AutoTradePage({
               </div>
             </div>
             <div className="live-rules-sheet">
+              <div className="ar-master">
+                <div>
+                  <b>Auto trading: {liveExecutionMode === 'live' ? 'On' : 'Off'}</b>
+                  <small>{liveExecutionMode === 'live' ? 'Sends buy orders to Binance on signals' : 'Signals are recorded only, no orders are sent'}</small>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={liveExecutionMode === 'live'}
+                  aria-label="Auto trading"
+                  className={`ar-switch ${liveExecutionMode === 'live' ? 'on' : ''}`}
+                  disabled={portalView !== 'admin' || (liveExecutionMode !== 'live' && !binanceConnection.connected)}
+                  onClick={() => setLiveExecutionMode(liveExecutionMode === 'live' ? 'test' : 'live')}
+                >
+                  <i />
+                </button>
+              </div>
               <div className="live-rules-group">
                 <h3>Market</h3>
                 <div className="live-rules-row">
@@ -6912,13 +6929,6 @@ function AutoTradePage({
                   <div className="live-rules-control"><span className="live-rules-fixed">Long only</span></div>
                   <div className="live-rules-value">Long only</div>
                 </div>
-                <div className="live-rules-row">
-                  <div className="live-rules-name">Close all<small>Close every open spot position now</small></div>
-                  <div className="live-rules-control">
-                    <button type="button" className="danger-action-button" onClick={() => closeAllVenuePositions('spot')} disabled={portalView !== 'admin' || !binanceConnection.connected}>Close All Spot</button>
-                  </div>
-                  <div className="live-rules-value">Manual<small>no automatic action</small></div>
-                </div>
               </div>
 
               <div className="live-rules-group">
@@ -6929,7 +6939,11 @@ function AutoTradePage({
                     <LedgerOptionDropdown<string>
                       label="Strategy"
                       value={liveStrategyScope === 'single' ? liveStrategyId : 'all'}
-                      options={[...liveStrategyOptions, { value: 'all', label: 'All strategies' }]}
+                      options={[
+                        ...liveStrategyOptions.filter(option => option.value === liveStrategyId),
+                        ...liveStrategyOptions.filter(option => option.value !== liveStrategyId),
+                        { value: 'all', label: 'All strategies' }
+                      ]}
                       onChange={value => {
                         if (value === 'all') { setLiveStrategyScope('all'); return; }
                         setLiveStrategyScope('single');
@@ -6949,7 +6963,7 @@ function AutoTradePage({
                       onChange={setLiveCoinScope}
                     />
                     {liveCoinScope === 'single'
-                      ? <BacktestSymbolPicker value={liveCoin} options={liveCoinOptions} onChange={setLiveCoin} />
+                      ? <BacktestSymbolPicker value={liveCoin} options={[liveCoin, ...liveCoinOptions.filter(symbol => symbol !== liveCoin)]} onChange={setLiveCoin} />
                       : <div className="backtest-coins-field"><span className="backtest-select-label">Coins in this run</span><BacktestCoinsPicker coins={liveUniverse} /></div>}
                   </div>
                   <div className="live-rules-value">{liveCoinScope === 'single' ? liveCoin : 'All coins'}</div>
@@ -7021,6 +7035,13 @@ function AutoTradePage({
                   </div>
                   <div className="live-rules-value">{dailyLossUsesCustom ? (customDailyLossLimit ? `${customDailyLossLimit}%` : 'Not set') : '3%'}</div>
                 </div>
+              </div>
+              <div className="ar-danger">
+                <div>
+                  <b>Close all spot positions</b>
+                  <small>Sells every open spot position at market price. Asks for confirmation first.</small>
+                </div>
+                <button type="button" className="danger-action-button" onClick={() => { if (window.confirm('Close all open spot positions now?')) closeAllVenuePositions('spot'); }} disabled={portalView !== 'admin' || !binanceConnection.connected}>Close All Spot</button>
               </div>
             </div>
             <div className="shadow-rule-actions live-rules-actions">
