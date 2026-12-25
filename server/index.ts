@@ -6378,7 +6378,7 @@ async function captureTelegramSnapshot(id: string): Promise<Buffer> {
   }
 }
 
-// Keeps the last 20 chart images that were built for Telegram, so a bad picture can be inspected exactly as it was sent.
+// Keeps the last 200 chart images (with their JSON sidecars) that were built for Telegram, so a bad picture can be inspected exactly as it was sent.
 function saveChartDebugImage(spec: TelegramChartSpec, png: Buffer, meta: Record<string, unknown>) {
   try {
     const dir = path.join(DATA_DIR, 'chart-debug');
@@ -6387,7 +6387,7 @@ function saveChartDebugImage(spec: TelegramChartSpec, png: Buffer, meta: Record<
     fs.writeFileSync(path.join(dir, name), png);
     fs.writeFileSync(path.join(dir, name.replace(/\.png$/, '.json')), JSON.stringify({ tradeId: spec.tradeId, symbol: spec.symbol, timeframe: spec.timeframe, side: spec.side, ...meta }, null, 2));
     const files = fs.readdirSync(dir).sort();
-    for (const file of files.slice(0, Math.max(0, files.length - 20))) fs.unlinkSync(path.join(dir, file));
+    for (const file of files.slice(0, Math.max(0, files.length - 400))) fs.unlinkSync(path.join(dir, file));
   } catch (error) {
     console.warn('[chart-debug] could not save chart image:', error instanceof Error ? error.message : error);
   }
