@@ -10100,8 +10100,17 @@ type TelegramSnapshotData = {
   candles: { time: number; open: number; high: number; low: number; close: number }[];
 };
 
-function TelegramSnapshotPage({ id }: { id: string }) {
-  const chartRef = useRef<HTMLDivElement | null>(null);
+type SnapshotLevelSide = 'in' | 'above' | 'below';
+// A TP or SL outside the candles' range is shown as a badge, not as a line, so the candles keep their size.
+function snapshotLevelPlacement(spec: { takeProfit: number; stopLoss: number }, candles: { high: number; low: number }[]): { tp: SnapshotLevelSide; sl: SnapshotLevelSide } {
+  if (!candles.length) return { tp: 'in', sl: 'in' };
+  const lo = Math.min(...candles.map(c => c.low));
+  const hi = Math.max(...candles.map(c => c.high));
+  const place = (price: number): SnapshotLevelSide => (price > hi ? 'above' : price < lo ? 'below' : 'in');
+  return { tp: place(spec.takeProfit), sl: place(spec.stopLoss) };
+}
+
+function TelegramSnapshotPage({ id }: { id: string }) {  const chartRef = useRef<HTMLDivElement | null>(null);
   const [data, setData] = useState<TelegramSnapshotData | null>(null);
   const [error, setError] = useState('');
   const [ready, setReady] = useState(false);
@@ -10137,8 +10146,9 @@ function TelegramSnapshotPage({ id }: { id: string }) {
     });
     series.setData(candles.map(candle => ({ time: candle.time as UTCTimestamp, open: candle.open, high: candle.high, low: candle.low, close: candle.close })));
     addTradeLevelLine(series, spec.entry, '', gold, true);
-    addTradeLevelLine(series, spec.takeProfit, 'TP', up, true);
-    addTradeLevelLine(series, spec.stopLoss, 'SL', down, true);
+    const placement = snapshotLevelPlacement(spec, candles);
+    if (placement.tp === 'in') addTradeLevelLine(series, spec.takeProfit, 'TP', up, true);
+    if (placement.sl === 'in') addTradeLevelLine(series, spec.stopLoss, 'SL', down, true);
     // Each marker sits on the candle that contains the entry or the exit moment.
     const candleAt = (ms: number) => {
       const seconds = ms / 1000;
@@ -10158,12 +10168,18 @@ function TelegramSnapshotPage({ id }: { id: string }) {
     const entryBar = candles.findIndex(candle => candle.time === (candleAt(spec.openedAt) as number));
     const fromBar = Math.max(0, (entryBar < 0 ? 0 : entryBar) - (spec.timeframe === '1d' ? 59 : 89));
     chart.timeScale().setVisibleLogicalRange({ from: fromBar, to: candles.length - 1 + 10 });
+    // Leave room at the top or bottom for the badges of levels outside the candles.
+    chart.priceScale('right').applyOptions({ scaleMargins: { top: placement.tp === 'above' || placement.sl === 'above' ? 0.14 : 0.03, bottom: placement.tp === 'below' || placement.sl === 'below' ? 0.14 : 0.03 } });
     const timer = window.setTimeout(() => setReady(true), 300);
     return () => {
       window.clearTimeout(timer);
       chart.remove();
     };
   }, [data]);
+  const placement = snapshotLevelPlacement(data?.spec ?? { takeProfit: 0, stopLoss: 0 }, data?.candles ?? []);
+  const farBadges: { key: string; label: string; price: number; side: 'above' | 'below'; color: string }[] = [];
+  if (data && placement.tp !== 'in') farBadges.push({ key: 'tp', label: 'TP', price: data.spec.takeProfit, side: placement.tp, color: '#00d18f' });
+  if (data && placement.sl !== 'in') farBadges.push({ key: 'sl', label: 'SL', price: data.spec.stopLoss, side: placement.sl, color: '#ff365c' });
   const statusText = data ? (data.spec.status === 'WIN' ? 'TAKE PROFIT' : data.spec.status === 'LOSS' ? 'STOP LOSS' : 'ENTRY') : '';
   const statusColor = data?.spec.status === 'WIN' ? '#00d18f' : data?.spec.status === 'LOSS' ? '#ff365c' : '#b8c0cc';
   return <div id="telegram-snapshot" data-ready={ready ? 'true' : 'false'} style={{ width: 1280, height: 720, boxSizing: 'border-box', padding: '26px 40px', display: 'flex', flexDirection: 'column', gap: 14, background: 'linear-gradient(135deg, #0b1220, #111827)', color: '#ffffff', fontFamily: "'Segoe UI', 'Noto Sans', Arial, sans-serif" }}>
@@ -10180,8 +10196,13 @@ function TelegramSnapshotPage({ id }: { id: string }) {
           <span style={{ color: '#c9d3e3', fontSize: 18, fontWeight: 700 }}>{`Duration ${data.spec.durationText} · PnL ${data.spec.pnlText}`}</span>
         </div>
       </div>
-      <div ref={chartRef} style={{ flex: 1, minHeight: 0, borderRadius: 12, overflow: 'hidden', border: '1px solid #263247' }} />
-      <span style={{ color: '#8ea0b5', fontSize: 15, fontWeight: 700 }}>Auto Trading System By Muslim Alramadhan</span>
+      <div style={{ position: 'relative', flex: 1, minHeight: 0 }}>
+        <div ref={chartRef} style={{ position: 'absolute', inset: 0, borderRadius: 12, overflow: 'hidden', border: '1px solid #263247' }} />
+        {farBadges.map(badge => <div key={badge.key} style={{ position: 'absolute', zIndex: 5, left: 12, right: 12, top: badge.side === 'above' ? 10 : undefined, bottom: badge.side === 'below' ? 10 : undefined, height: 30, boxSizing: 'border-box', display: 'flex', alignItems: 'center', gap: 16, padding: '0 14px', borderRadius: 6, background: '#132034', border: `1px solid ${badge.color}`, color: badge.color, fontSize: 16, fontWeight: 800 }}>
+          <span>{`${badge.label} ${badge.side === 'above' ? '▲' : '▼'} ${fmtPrice(badge.price)}`}</span>
+          <span style={{ color: '#9fb0c8', fontWeight: 600, fontSize: 14 }}>{badge.side === 'above' ? 'outside range · above candles' : 'outside range · below candles'}</span>
+        </div>)}
+      </div>      <span style={{ color: '#8ea0b5', fontSize: 15, fontWeight: 700 }}>Auto Trading System By Muslim Alramadhan</span>
     </>}
   </div>;
 }
