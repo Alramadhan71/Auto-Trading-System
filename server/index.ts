@@ -3829,11 +3829,13 @@ async function applyExecutionPipeline(signal: TradeSignal) {
   } catch (error) {
     signal.executionStatus = liveExecutionRules.executionMode === 'live' ? 'live_failed' : 'test_failed';
     signal.executionNotes = [error instanceof Error ? error.message : 'Execution candidate evaluation failed.'];
+    releaseSourceCapitalAfterFailedExecution(signal);
     return !isHiddenExecutionFailure(signal.executionNotes);
   }
   if (result.failedRules.length > 0) {
     signal.executionStatus = 'rejected';
     signal.executionNotes = result.failedRules;
+    releaseSourceCapitalAfterFailedExecution(signal);
     return !isHiddenExecutionFailure(signal.executionNotes);
   }
   signal.executionStatus = 'pending';
@@ -3853,6 +3855,7 @@ async function applyExecutionPipeline(signal: TradeSignal) {
     const rawMessage = error instanceof Error ? error.message : liveExecutionRules.executionMode === 'live' ? 'Binance live order failed.' : 'Binance test order failed.';
     rememberBrokerRiskControl(signal.symbol, rawMessage);
     signal.executionNotes = [normalizeBrokerFailureMessage(rawMessage)];
+    releaseSourceCapitalAfterFailedExecution(signal);
     return !isHiddenExecutionFailure(signal.executionNotes);
   }
 }
@@ -7408,11 +7411,28 @@ function demoAccountView(account: DemoAccount) {
   };
 }
 
-function updateOpenSignals() {
-  updateDemoAccounts();
+// A signal whose order was not accepted must not keep its simulated capital. Release it from the ledger.
+function releaseSourceCapitalAfterFailedExecution(signal: TradeSignal) {
+  const sourceId = signal.sourceSignalId ?? signal.id;
+  const source = signals.find(item => item.id === sourceId && item.status === 'OPEN');
+  if (!source) return;
+  source.ledgerPnlEligible = false;
+  source.ledgerSimulationStatus = 'rejected';
+  source.ledgerSimulationNotes = [`Execution ${signal.executionStatus ?? 'failed'}: capital released.`];
+  invalidateComputedCaches();
+  saveState();
+}
+
+let lastStalePriceWarnAt = 0;
+
+function updateOpenSignals() {  updateDemoAccounts();
+  let stalePriceCount = 0;
   for (const signal of signals.filter(s => s.status === 'OPEN' && (countsInLedgerSimulation(s) || countsInStrategyLedger(s)))) {
     const ticker = (signal.market === 'futures' ? futuresTickers : tickers).get(signal.symbol);
-    if (!ticker) continue;
+    if (!ticker) {
+      if (signal.plannedExitAt && Date.now() - signal.plannedExitAt > 60 * 60_000) stalePriceCount += 1;
+      continue;
+    }
     const countsForAcceptedSimulation = countsInLedgerSimulation(signal);
     const closeOpenSignal = (status: TradeSignal['status'], closePrice: number, closeText: string) =>
       closeLedgerSignal(signal, status, closePrice, closeText, {
@@ -7429,6 +7449,18 @@ function updateOpenSignals() {
       closeOpenSignal('LOSS', signal.stopLoss, 'with loss');
       continue;
     }
+    // Time exit: a signal past its planned exit closes at the current price, so it cannot hold capital forever.
+    if (signal.plannedExitAt && Date.now() >= signal.plannedExitAt) {
+      const pnl = signal.side === 'LONG' ? ticker.price - signal.entry : signal.entry - ticker.price;
+      // Only notify for signals that expired just now; older backlog closes silently.
+      const freshExpiry = Date.now() - signal.plannedExitAt < 5 * 60_000;
+      closeLedgerSignal(signal, pnl >= 0 ? 'WIN' : 'LOSS', ticker.price, 'at planned exit time', { notify: countsForAcceptedSimulation && freshExpiry, pauseSymbol: false });
+      continue;
+    }
+  }
+  if (stalePriceCount > 0 && Date.now() - lastStalePriceWarnAt > 10 * 60_000) {
+    lastStalePriceWarnAt = Date.now();
+    console.warn(`[ledger] ${stalePriceCount} open signal(s) past planned exit with no price feed; they keep their capital until a price returns.`);
   }
 }
 
