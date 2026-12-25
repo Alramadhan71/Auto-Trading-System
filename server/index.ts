@@ -108,6 +108,8 @@ type TradeSignal = SignalDraft & {
   executionLeverage?: number | null;
   executionMarginMode?: 'isolated' | 'cross' | null;
   executionStatus?: 'pending' | 'rejected' | 'test_accepted' | 'test_failed' | 'live_accepted' | 'live_failed' | 'blocked';
+  // Set when the broker refused the order. Such a signal never holds ledger capital, and replays keep it that way.
+  ledgerExecutionFailed?: boolean;
   executionNotes?: string[];
   ledgerSimulationStatus?: 'accepted' | 'rejected';
   ledgerSimulationNotes?: string[];
@@ -2413,7 +2415,7 @@ function symbolRulesLoaded(market: TradingVenue) {
 }
 
 function countsInLedgerSimulation(signal: TradeSignal) {
-  return signal.ledgerSimulationStatus !== 'rejected' && signal.ledgerPnlEligible !== false;
+  return signal.ledgerExecutionFailed !== true && signal.ledgerSimulationStatus !== 'rejected' && signal.ledgerPnlEligible !== false;
 }
 
 function countsInStrategyLedger(signal: TradeSignal) {
@@ -3101,7 +3103,10 @@ function replayDashboardLedgerSimulation() {
       ledgerSelectionWaitMs: signal.ledgerSelectionWaitMs
     });
 
-    if (signal.ledgerSelectionState === 'queued') {
+    if (signal.ledgerExecutionFailed) {
+      signal.ledgerSimulationStatus = 'rejected';
+      signal.ledgerPnlEligible = false;
+    } else if (signal.ledgerSelectionState === 'queued') {
       queueLedgerSelectionSignal(signal, signal.ledgerSelectionQueuedAt ?? signal.openedAt);
     } else if (signal.ledgerSelectionState === 'bypassed' || signal.ledgerSelectionState === 'expired' || signal.ledgerSelectionState === 'blocked') {
       signal.ledgerSimulationStatus = 'rejected';
@@ -3835,7 +3840,6 @@ async function applyExecutionPipeline(signal: TradeSignal) {
   if (result.failedRules.length > 0) {
     signal.executionStatus = 'rejected';
     signal.executionNotes = result.failedRules;
-    releaseSourceCapitalAfterFailedExecution(signal);
     return !isHiddenExecutionFailure(signal.executionNotes);
   }
   signal.executionStatus = 'pending';
@@ -7415,17 +7419,22 @@ function demoAccountView(account: DemoAccount) {
 function releaseSourceCapitalAfterFailedExecution(signal: TradeSignal) {
   const sourceId = signal.sourceSignalId ?? signal.id;
   const source = signals.find(item => item.id === sourceId && item.status === 'OPEN');
-  if (!source) return;
+  if (!source || source.ledgerExecutionFailed) return;
+  source.ledgerExecutionFailed = true;
   source.ledgerPnlEligible = false;
   source.ledgerSimulationStatus = 'rejected';
-  source.ledgerSimulationNotes = [`Execution ${signal.executionStatus ?? 'failed'}: capital released.`];
+  source.ledgerSimulationNotes = [`Broker refused the order (${signal.executionStatus ?? 'failed'}): capital released.`];
   invalidateComputedCaches();
   saveState();
 }
 
 let lastStalePriceWarnAt = 0;
 
-function updateOpenSignals() {  updateDemoAccounts();
+function updateOpenSignals() {
+  updateDemoAccounts();
+  for (const execution of executionSignals) {
+    if (execution.executionStatus === 'test_failed' || execution.executionStatus === 'live_failed') releaseSourceCapitalAfterFailedExecution(execution);
+  }
   let stalePriceCount = 0;
   for (const signal of signals.filter(s => s.status === 'OPEN' && (countsInLedgerSimulation(s) || countsInStrategyLedger(s)))) {
     const ticker = (signal.market === 'futures' ? futuresTickers : tickers).get(signal.symbol);
