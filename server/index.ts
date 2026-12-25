@@ -2723,38 +2723,7 @@ function hasActiveAcceptedLedgerSignal(sourceSignals = signals, atTime = Date.no
 function stageLedgerSelectionCandidate(candidate: SignalCandidate) {
   const signal = candidate.signal;
   refreshLedgerSelectionReview(signal, signal.entry);
-  const lateNotes = ledgerLateEntryRejectNotes(signal, signal.entry);
-  applyLedgerSimulationToSignal(
-    signal,
-    signals,
-    signal.openedAt,
-    ledgerAcceptanceProfileForSelection(signal, SMART_LEDGER_SELECTION.deepFallbackWaitMs, lateNotes)
-  );
-  if (signal.ledgerSimulationStatus === 'rejected') {
-    signal.ledgerSelectionState = 'blocked';
-    signal.ledgerSelectionDecisionAt = signal.openedAt;
-    return signal;
-  }
-
-  const score = signal.ledgerSelectionScore ?? refreshLedgerSelectionReview(signal, signal.entry).score;
-  if (score < SMART_LEDGER_SELECTION.minScore) {
-    rejectLedgerSelectionSignal(signal, [`Smart selection score ${score}/100 below minimum ${SMART_LEDGER_SELECTION.minScore}.`], 'blocked', signal.openedAt);
-    return signal;
-  }
-
-  const waitMs = 0;
-  const immediateThreshold = ledgerSelectionThreshold(signal, waitMs, true);
-  if (score >= immediateThreshold) {
-    applyLedgerSimulationToSignal(signal, signals, signal.openedAt, ledgerAcceptanceProfileForSelection(signal, waitMs, lateNotes));
-    if (signal.ledgerSimulationStatus !== 'accepted') {
-      queueLedgerSelectionSignal(signal, signal.openedAt);
-      return signal;
-    }
-    markLedgerSelectionAccepted(signal, signal.openedAt, `immediate score >= ${immediateThreshold}`);
-    return signal;
-  }
-
-  queueLedgerSelectionSignal(signal, signal.openedAt);
+  applyLedgerSimulationToSignal(signal, signals, signal.openedAt, {});
   return signal;
 }
 
@@ -2985,31 +2954,8 @@ function applyLedgerSimulationToSignal(signal: TradeSignal, sourceSignals = sign
   signal.ledgerNormalizedTakeProfit = signal.takeProfit;
   signal.ledgerNormalizedStopLoss = signal.stopLoss;
 
-  if (!ledgerSimulationSettings.enabled) notes.push('Ledger simulation disabled');
-  if (ledgerSimulationSettings.marketScope !== 'both' && ledgerSimulationSettings.marketScope !== signal.market) notes.push('Market scope not allowed');
-  if (signal.market === 'spot' && signal.side === 'SHORT') notes.push('Spot short not supported');
-  if (signal.market === 'futures' && ledgerSimulationSettings.allowedDirection === 'long-only' && signal.side === 'SHORT') notes.push('Direction not allowed');
-  if (signal.market === 'futures' && ledgerSimulationSettings.allowedDirection === 'short-only' && signal.side === 'LONG') notes.push('Direction not allowed');
-  for (const note of signal.entryQualityRejectNotes ?? []) {
-    if (!softRejectNotes.has(note)) notes.push(note);
-  }
-  for (const note of profile.extraNotes ?? []) notes.push(note);
-  if (typeof signal.entryQualityScore === 'number' && signal.entryQualityScore < minEntryQualityScore) {
-    notes.push(`Quality score ${signal.entryQualityScore} below ${minEntryQualityScore}`);
-  }
-  const rewardMultiple = signal.riskPct > 0 ? signal.expectedProfitPct / signal.riskPct : 0;
-  if (rewardMultiple < MIN_STRATEGY_DEFINED_RR) notes.push(`Strategy plan RR below ${MIN_STRATEGY_DEFINED_RR}R`);
-  if (typeof signal.setupScore === 'number' && signal.setupScore < minSetupScore) notes.push(`Setup score below ${minSetupScore}`);
-  if (typeof signal.volumeScore === 'number' && signal.volumeScore < minVolumeScore) notes.push(`Price action impulse score below ${minVolumeScore}`);
-  if (typeof signal.structureScore === 'number' && signal.structureScore < minStructureScore) notes.push(`Structure score below ${minStructureScore}`);
-  for (const note of ledgerRecentStrategyPerformanceNotes(signal, sourceSignals, atTime)) notes.push(note);
-  if (duplicateOpen) notes.push('Duplicate symbol open');
-  if (activeAccepted.length >= 1) notes.push('One active accepted trade limit');
-  if (sameDirectionOpen >= ledgerSimulationSettings.maxSameDirectionOpen) notes.push('Same direction exposure limit');
-  if (sameMarketDirectionOpen >= ledgerSimulationSettings.maxSameMarketDirectionOpen) notes.push('Same market direction exposure limit');
-  if (sameBaseAssetOpen >= ledgerSimulationSettings.maxSameBaseAssetOpen) notes.push('Same base asset exposure limit');
+  // Trial mode: no acceptance gates. Only the capital check remains.
   if (snapshot.availableCapital <= 0) notes.push('No available capital');
-  if (rulesLoaded && !rules) notes.push('Symbol not tradable');
 
   const baseAllocation = snapshot.availableCapital;
   const allocation = Math.max(0, baseAllocation);
@@ -3017,9 +2963,6 @@ function applyLedgerSimulationToSignal(signal: TradeSignal, sourceSignals = sign
   const quantity = notional / Math.max(signal.entry, 0.00000001);
   const minQty = Math.max(0, rules?.minQty ?? 0);
 
-  if (baseAllocation < minAllocation) notes.push('Below min order');
-  if (exchangeMinNotional > 0 && notional < exchangeMinNotional) notes.push('Exchange min notional not met');
-  if (minQty > 0 && quantity < minQty) notes.push('Exchange min quantity not met');
 
   signal.ledgerAllocationUsdt = notes.length === 0 ? allocation : 0;
   signal.ledgerNotionalUsdt = notes.length === 0 ? notional : 0;
@@ -4424,9 +4367,8 @@ function loadState() {
   executionSignals.push(...(data.executionSignals ?? data.signals ?? []).filter(signal => signal.openedAt >= signalRetentionStart).map(signal => ({ ...signal })));
   notifications.push(...(data.notifications ?? []));
   let repairedState = false;
-  if (Array.isArray(data.selectedStrategies)) {
-    selectedStrategies = new Set(data.selectedStrategies.filter(id => strategies.some(strategy => strategy.id === id)));
-  }
+  // Trial mode: every enabled strategy is selected, including ones added later.
+  selectedStrategies = new Set(strategies.map(strategy => strategy.id));
   if (selectedStrategies.size === 0) {
     selectedStrategies = new Set(strategies.map(strategy => strategy.id));
     repairedState = true;
@@ -5544,11 +5486,154 @@ const allStrategies: Strategy[] = [
       }
       return null;
     }
+  },
+  {
+    id: 'scalp-bollinger-squeeze',
+    name: 'Bollinger Squeeze Breakout',
+    risk: 'high',
+    marketScope: 'all',
+    description: 'Bollinger band width at a 50-candle low (squeeze), then a close outside the band with at least 1.5x average volume and a strong body. Stop at the band midline, target 2R.',
+    evaluate: (c, t, market, timeframe) => {
+      if (!SCALP_TIMEFRAMES.has(timeframe) || c.length < 80) return null;
+      const bands = (series: Candle[]) => {
+        const closes = series.slice(-20).map(candle => candle.close);
+        const mean = closes.reduce((sum, value) => sum + value, 0) / closes.length;
+        const sd = Math.sqrt(closes.reduce((sum, value) => sum + (value - mean) ** 2, 0) / closes.length);
+        return { mid: mean, upper: mean + 2 * sd, lower: mean - 2 * sd, width: (4 * sd) / Math.max(mean, 0.00000001) };
+      };
+      const prev = bands(c.slice(0, -1));
+      const prevWidths = Array.from({ length: 50 }, (_, k) => bands(c.slice(0, c.length - 1 - k)).width);
+      const squeezed = prev.width <= Math.min(...prevWidths) * 1.1;
+      const last = c[c.length - 1];
+      const vol = volumeRatio(c, 20);
+      const body = candleBodyRatio(last);
+      const volumeScore = Math.round(clamp(75 + vol * 5, 0, 100));
+      if (!squeezed || vol < 1.5 || body < 0.5) return null;
+      if (last.close > prev.upper) {
+        const stopLevel = prev.mid;
+        const risk = t.price - stopLevel;
+        if (risk <= 0) return null;
+        return buildPlannedDraft({
+          candles: c, ticker: t, timeframe, side: 'LONG', setupType: 'compression-breakout', confidence: 78,
+          reason: 'Bands were squeezed to a 50-candle low, then price closed above the upper band on volume.',
+          stopLevel, targetLevel: t.price + risk * 2, setupScore: 82, volumeScore, structureScore: 80,
+          stopLossReason: 'Invalid back below the band midline.',
+          takeProfitReason: 'Targeting 2R.',
+          invalidationReason: 'Setup fails if price closes back below the band midline.'
+        });
+      }
+      if (market === 'futures' && last.close < prev.lower) {
+        const stopLevel = prev.mid;
+        const risk = stopLevel - t.price;
+        if (risk <= 0) return null;
+        return buildPlannedDraft({
+          candles: c, ticker: t, timeframe, side: 'SHORT', setupType: 'compression-breakout', confidence: 78,
+          reason: 'Bands were squeezed to a 50-candle low, then price closed below the lower band on volume.',
+          stopLevel, targetLevel: t.price - risk * 2, setupScore: 82, volumeScore, structureScore: 80,
+          stopLossReason: 'Invalid back above the band midline.',
+          takeProfitReason: 'Targeting 2R.',
+          invalidationReason: 'Setup fails if price closes back above the band midline.'
+        });
+      }
+      return null;
+    }
+  },
+  {
+    id: 'scalp-ema-cross-momentum',
+    name: 'EMA 9/21 Cross Momentum',
+    risk: 'medium',
+    marketScope: 'all',
+    description: 'EMA 9 crosses above EMA 21 on the last closed candle with RSI(14) between 50 and 70 and volume at least 1.2x average. Stop at the 5-candle low, target 2R. Futures also trade the mirror cross.',
+    evaluate: (c, t, market, timeframe) => {
+      if (!SCALP_TIMEFRAMES.has(timeframe) || c.length < 60) return null;
+      const e9 = emaValues(c, 9);
+      const e21 = emaValues(c, 21);
+      const i = c.length - 1;
+      const last = c[i];
+      const rsi = rsiValue(c, 14);
+      const vol = volumeRatio(c, 20);
+      const volumeScore = Math.round(clamp(70 + vol * 10, 0, 100));
+      const low5 = Math.min(...c.slice(-5).map(candle => candle.low));
+      const high5 = Math.max(...c.slice(-5).map(candle => candle.high));
+      const crossUp = e9[i - 1] <= e21[i - 1] && e9[i] > e21[i];
+      const crossDown = e9[i - 1] >= e21[i - 1] && e9[i] < e21[i];
+      if (crossUp && rsi >= 50 && rsi <= 70 && vol >= 1.2 && last.close > last.open) {
+        const stopLevel = low5;
+        const risk = t.price - stopLevel;
+        if (risk <= 0) return null;
+        return buildPlannedDraft({
+          candles: c, ticker: t, timeframe, side: 'LONG', setupType: 'momentum-ignition', confidence: 78,
+          reason: 'EMA 9 crossed above EMA 21 with RSI between 50 and 70 and above-average volume.',
+          stopLevel, targetLevel: t.price + risk * 2, setupScore: 80, volumeScore, structureScore: 76,
+          stopLossReason: 'Invalid below the 5-candle low.',
+          takeProfitReason: 'Targeting 2R.',
+          invalidationReason: 'Setup fails if EMA 9 crosses back below EMA 21.'
+        });
+      }
+      if (market === 'futures' && crossDown && rsi <= 50 && rsi >= 30 && vol >= 1.2 && last.close < last.open) {
+        const stopLevel = high5;
+        const risk = stopLevel - t.price;
+        if (risk <= 0) return null;
+        return buildPlannedDraft({
+          candles: c, ticker: t, timeframe, side: 'SHORT', setupType: 'momentum-ignition', confidence: 78,
+          reason: 'EMA 9 crossed below EMA 21 with RSI between 30 and 50 and above-average volume.',
+          stopLevel, targetLevel: t.price - risk * 2, setupScore: 80, volumeScore, structureScore: 76,
+          stopLossReason: 'Invalid above the 5-candle high.',
+          takeProfitReason: 'Targeting 2R.',
+          invalidationReason: 'Setup fails if EMA 9 crosses back above EMA 21.'
+        });
+      }
+      return null;
+    }
+  },
+  {
+    id: 'scalp-failed-breakout-reversal',
+    name: 'Failed Breakout Reversal',
+    risk: 'medium',
+    marketScope: 'all',
+    description: 'A candle wicks through the 20-candle high (or low) and closes back inside the range on at least 1.5x average volume. Stop beyond the wick, target 1.5R. Shorts are futures only.',
+    evaluate: (c, t, market, timeframe) => {
+      if (!SCALP_TIMEFRAMES.has(timeframe) || c.length < 22) return null;
+      const last = c[c.length - 1];
+      const window = c.slice(-21, -1);
+      const rangeHigh = Math.max(...window.map(candle => candle.high));
+      const rangeLow = Math.min(...window.map(candle => candle.low));
+      const vol = volumeRatio(c, 20);
+      const volumeScore = Math.round(clamp(72 + vol * 8, 0, 100));
+      if (vol < 1.5) return null;
+      if (last.low < rangeLow && last.close > rangeLow && closeZone(last) >= 0.6) {
+        const stopLevel = last.low;
+        const risk = t.price - stopLevel;
+        if (risk <= 0) return null;
+        return buildPlannedDraft({
+          candles: c, ticker: t, timeframe, side: 'LONG', setupType: 'liquidity-sweep-reversal', confidence: 76,
+          reason: 'Price swept below the 20-candle low and closed back inside the range on volume.',
+          stopLevel, targetLevel: t.price + risk * 1.5, setupScore: 79, volumeScore, structureScore: 78,
+          stopLossReason: 'Invalid below the swept low.',
+          takeProfitReason: 'Targeting 1.5R.',
+          invalidationReason: 'Setup fails if price closes back below the swept low.'
+        });
+      }
+      if (market === 'futures' && last.high > rangeHigh && last.close < rangeHigh && closeZone(last) <= 0.4) {
+        const stopLevel = last.high;
+        const risk = stopLevel - t.price;
+        if (risk <= 0) return null;
+        return buildPlannedDraft({
+          candles: c, ticker: t, timeframe, side: 'SHORT', setupType: 'liquidity-sweep-reversal', confidence: 76,
+          reason: 'Price swept above the 20-candle high and closed back inside the range on volume.',
+          stopLevel, targetLevel: t.price - risk * 1.5, setupScore: 79, volumeScore, structureScore: 78,
+          stopLossReason: 'Invalid above the swept high.',
+          takeProfitReason: 'Targeting 1.5R.',
+          invalidationReason: 'Setup fails if price closes back above the swept high.'
+        });
+      }
+      return null;
+    }
   }
 ];
 
-// Only these strategies are active. The others stay in the code, disabled, for later comparison.
-const ENABLED_STRATEGY_IDS = new Set<string>(['scalp-breakout-20']);
+// Trial mode: every strategy in the list is enabled.
+const ENABLED_STRATEGY_IDS = new Set<string>(allStrategies.map(strategy => strategy.id));
 const strategies: Strategy[] = allStrategies.filter(strategy => ENABLED_STRATEGY_IDS.has(strategy.id));
 
 function broadcast(type: string, payload: unknown) {
