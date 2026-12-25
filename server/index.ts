@@ -8543,9 +8543,9 @@ app.patch('/api/ledger-simulation', requireAuth, (req, res) => {
 app.get('/api/portfolio/live-summary', requireAuth, async (req, res) => {
   try {
     syncExecutionSignalsFromDashboard();
-    const range = String(req.query.range ?? '24h');
-    const customFrom = typeof req.query.customFrom === 'string' ? req.query.customFrom : undefined;
-    const customTo = typeof req.query.customTo === 'string' ? req.query.customTo : undefined;
+    const range = 'all';
+    const customFrom = undefined;
+    const customTo = undefined;
     const statusFilter = req.query.status === 'open' || req.query.status === 'closed' || req.query.status === 'win' || req.query.status === 'loss' ? req.query.status : 'all';
     const sideFilter = req.query.side === 'long' || req.query.side === 'short' ? req.query.side : 'all';
     const marketFilter = req.query.market === 'spot' || req.query.market === 'futures' ? req.query.market : 'all';
@@ -8820,9 +8820,9 @@ async function tryBinanceLiveLedger(filters: BinanceLivePortfolioFilters) {
 app.get('/api/portfolio/live-ledger', requireAuth, async (req, res) => {
   try {
     syncExecutionSignalsFromDashboard();
-    const range = String(req.query.range ?? '24h');
-    const customFrom = typeof req.query.customFrom === 'string' ? req.query.customFrom : undefined;
-    const customTo = typeof req.query.customTo === 'string' ? req.query.customTo : undefined;
+    const range = 'all';
+    const customFrom = undefined;
+    const customTo = undefined;
     const statusFilter = req.query.status === 'open' || req.query.status === 'closed' || req.query.status === 'win' || req.query.status === 'loss' ? req.query.status : 'all';
     const sideFilter = req.query.side === 'long' || req.query.side === 'short' ? req.query.side : 'all';
     const marketFilter = req.query.market === 'spot' || req.query.market === 'futures' ? req.query.market : 'all';

@@ -4341,16 +4341,13 @@ function AutoTradePage({
   const [livePortfolioSummary, setLivePortfolioSummary] = useState<LivePortfolioSummaryResponse | null>(null);
   const [livePortfolioData, setLivePortfolioData] = useState<LivePortfolioLedgerResponse | null>(null);
   const [binanceSpotHistory, setBinanceSpotHistory] = useState<BinanceSpotHistoryResponse | null>(null);
-  const [tradeHistoryTab, setTradeHistoryTab] = useState<'binance' | 'bot'>('binance');
+  const [tradeHistoryTab, setTradeHistoryTab] = useState<'binance' | 'bot'>('bot');
   const [livePortfolioLoading, setLivePortfolioLoading] = useState(false);
   const liveRulesAutoSaveReadyRef = useRef(false);
   const liveRulesAutoSaveTimerRef = useRef<number | null>(null);
   const lastAutoSavedRulesKeyRef = useRef('');
   const [hideSmallBinanceAssets, setHideSmallBinanceAssets] = useState(() => readAutoTradeSetting('autoTrade.hideSmallBinanceAssets', 'false') === 'true');
   const [focusedPortfolioTradeId, setFocusedPortfolioTradeId] = useState<number | null>(null);
-  const [portfolioTradesRange, setPortfolioTradesRange] = useState<PerformanceRange>('all');
-  const [portfolioTradesCustomFrom, setPortfolioTradesCustomFrom] = useState(() => toDateInput(Date.now() - 29 * 24 * 60 * 60 * 1000));
-  const [portfolioTradesCustomTo, setPortfolioTradesCustomTo] = useState(() => toDateInput(Date.now()));
   const acceptedPortfolioSectionRef = useRef<HTMLDivElement | null>(null);
   const handledFocusedPortfolioTradeIdRef = useRef<number | null>(null);
   const [selectedShadowProfileId, setSelectedShadowProfileId] = useState('shadowA');
@@ -4492,7 +4489,7 @@ function AutoTradePage({
   const activeName = portalView === 'admin' ? adminUsername : memberName;
   const adminPasswordProtected = sessionUser?.role === 'admin';
   useEffect(() => {
-  }, [portfolioTradesRange, portfolioTradesCustomFrom, portfolioTradesCustomTo, portfolioTradesStatusFilter, portfolioTradesSideFilter, portfolioTradesMarketFilter, portfolioTradesTimeframeFilter, portfolioTradesExecutionProfileFilter, portfolioTradeQuery, portfolioRejectedTradeQuery, portfolioRejectedKind, autoMode]);
+  }, [portfolioTradesStatusFilter,portfolioTradesSideFilter, portfolioTradesMarketFilter, portfolioTradesTimeframeFilter, portfolioTradesExecutionProfileFilter, portfolioTradeQuery, portfolioRejectedTradeQuery, portfolioRejectedKind, autoMode]);
   const greetingLine = useMemo(() => {
     const hour = new Date().getHours();
     const moment = hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening';
@@ -4961,7 +4958,7 @@ function AutoTradePage({
       return;
     }
     const params = new URLSearchParams({
-      range: portfolioTradesRange,
+      range: 'all',
       status: portfolioTradesStatusFilter,
       side: portfolioTradesSideFilter,
       market: portfolioTradesMarketFilter,
@@ -4972,10 +4969,6 @@ function AutoTradePage({
       acceptedQuery: portfolioTradeQuery,
       rejectedQuery: portfolioRejectedTradeQuery
     });
-    if (portfolioTradesRange === 'custom') {
-      params.set('customFrom', portfolioTradesCustomFrom);
-      params.set('customTo', portfolioTradesCustomTo);
-    }
     let cancelled = false;
     let firstLoad = true;
     let ledgerRefreshTimeout = 0;
@@ -5025,7 +5018,7 @@ function AutoTradePage({
       if (ledgerRefreshTimeout) window.clearTimeout(ledgerRefreshTimeout);
       window.clearInterval(ledgerRefresh);
     };
-  }, [autoMode, portfolioTradeQuery, portfolioRejectedTradeQuery, portfolioRejectedKind, portfolioTradesCustomFrom, portfolioTradesCustomTo, portfolioTradesExecutionProfileFilter, portfolioTradesMarketFilter, portfolioTradesRange, portfolioTradesSideFilter, portfolioTradesStatusFilter, portfolioTradesTimeframeFilter, venueMode]);
+  }, [autoMode, portfolioTradeQuery, portfolioRejectedTradeQuery, portfolioRejectedKind, portfolioTradesExecutionProfileFilter, portfolioTradesMarketFilter, portfolioTradesSideFilter,portfolioTradesStatusFilter, portfolioTradesTimeframeFilter, venueMode]);
 
   const confirmLiveExecutionMode = () => {
     setLiveExecutionMode('live');
@@ -5285,12 +5278,9 @@ function AutoTradePage({
   const activePortfolioRejectedReasons = autoMode === 'shadow' && selectedShadowProfile ? selectedShadowProfile.rejectedReasons : liveReplay.rejectedReasons;
   const activeRejectedTradeRows = autoMode === 'shadow' && selectedShadowProfile ? selectedShadowProfile.rejectedTradeRows : portfolioRejectedTradeRows;
   const activeStartingCapital = autoMode === 'shadow' && selectedShadowProfile ? selectedShadowProfile.startingCapital : capitalValue;
-  const portfolioTradesRangeStart = portfolioTradesRange === 'custom'
-    ? new Date(`${portfolioTradesCustomFrom}T00:00:00`).getTime()
-    : getRangeStart(portfolioTradesRange);
-  const portfolioTradesRangeEnd = portfolioTradesRange === 'custom'
-    ? new Date(`${portfolioTradesCustomTo}T23:59:59`).getTime()
-    : Date.now();
+  // All-time: from the first bot trade to now (no time filter in the UI).
+  const portfolioTradesRangeStart = 0;
+  const portfolioTradesRangeEnd = Number.MAX_SAFE_INTEGER;
   const filteredPortfolioTradeRows = activePortfolioTradeRows.filter(row => {
     const stamp = signalTimestamp(row);
     const inRange = stamp >= portfolioTradesRangeStart && stamp <= portfolioTradesRangeEnd;
@@ -7055,11 +7045,6 @@ function AutoTradePage({
                 <strong className={effectiveCurrentCapital >= effectiveStartingCapital ? 'good' : 'bad'}>{autoMode === 'live' ? `$${(effectiveCurrentCapital || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : `$${fmt(effectiveCurrentCapital || 0)}`}</strong>
                 <small>{`${activePortfolioChangePct >= 0 ? '+' : ''}${activePortfolioChangePct.toFixed(2)}% total`}</small>
               </button>
-              <button type="button" className="trade-extreme-card">
-                <span>Net PnL</span>
-                <strong className={effectivePortfolioPnlCards.netPnl >= 0 ? 'good' : 'bad'}>{`${effectivePortfolioPnlCards.netPnl >= 0 ? '+' : ''}${effectivePortfolioPnlCards.netPnl.toFixed(2)}%`}</strong>
-                <small>Open and closed portfolio performance</small>
-              </button>
             </div>
           </section>}
           {portfolioWorkspaceTab === 'summary' && autoMode === 'live' && binanceConnection.saved && <section className="portfolio-card binance-holdings-section">
@@ -7084,8 +7069,8 @@ function AutoTradePage({
               : <p className="binance-holdings-empty">{binanceWallet.ok ? 'No assets above 1 USD.' : 'Binance wallet is not readable right now.'}</p>}
           </section>}
           {portfolioWorkspaceTab === 'ledger' && autoMode === 'live' && binanceConnection.saved && <div className="th-tabs">
-            <button type="button" className={tradeHistoryTab === 'binance' ? 'on' : ''} onClick={() => setTradeHistoryTab('binance')}>Binance spot</button>
             <button type="button" className={tradeHistoryTab === 'bot' ? 'on' : ''} onClick={() => setTradeHistoryTab('bot')}>Bot trades</button>
+            <button type="button" className={tradeHistoryTab === 'binance' ? 'on' : ''} onClick={() => setTradeHistoryTab('binance')}>Binance spot</button>
           </div>}
           {portfolioWorkspaceTab === 'ledger' && autoMode === 'live' && binanceConnection.saved && tradeHistoryTab === 'binance' && <section className="portfolio-card binance-spot-history">
             <div className="portfolio-card-head">
