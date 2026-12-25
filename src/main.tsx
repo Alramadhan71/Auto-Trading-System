@@ -8027,6 +8027,7 @@ function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onO
         const wins = rows.filter(row => row.status === 'WIN').length;
         const losses = rows.filter(row => row.status === 'LOSS').length;
         const coinLabel = cfg.scope === 'all' ? 'All coins' : (cfg.coins[0] ?? 'No coin');
+        const openTrade = account?.trades.find(trade => trade.status === 'OPEN');
         return <article
           key={experiment.id}
           role="button"
@@ -8045,6 +8046,7 @@ function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onO
             <div><small>Net PnL</small><strong className={netPct >= 0 ? 'good' : 'bad'}>{signedPct(netPct)}</strong></div>
           </div>
           <dl className="sim-card-lines">
+            <div><dt>Coin</dt><dd>{openTrade ? `${openTrade.symbol} · ${openTrade.side}` : '—'}</dd></div>
             <div><dt>Open PnL</dt><dd className={openUsd >= 0 ? 'good' : 'bad'}>{signedUsd(openUsd)}</dd></div>
             <div><dt>Closed PnL</dt><dd className={pnl.closedPnl >= 0 ? 'good' : 'bad'}>{formatSignedPct(pnl.closedPnl)}</dd></div>
             <div><dt>Trades</dt><dd>{rows.length}</dd></div>
