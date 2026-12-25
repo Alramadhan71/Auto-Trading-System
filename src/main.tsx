@@ -10098,6 +10098,7 @@ type TelegramSnapshotData = {
   ok: boolean;
   spec: { tradeId: string; symbol: string; market: 'spot' | 'futures'; timeframe: string; side: 'LONG' | 'SHORT'; entry: number; takeProfit: number; stopLoss: number; openedAt: number; closedAt: number | null; closePrice: number | null; status: 'ENTRY' | 'WIN' | 'LOSS'; durationText: string; pnlText: string };
   candles: { time: number; open: number; high: number; low: number; close: number }[];
+  placement?: { tp: SnapshotLevelSide; sl: SnapshotLevelSide };
 };
 
 type SnapshotLevelSide = 'in' | 'above' | 'below';
@@ -10146,7 +10147,7 @@ function TelegramSnapshotPage({ id }: { id: string }) {  const chartRef = useRef
     });
     series.setData(candles.map(candle => ({ time: candle.time as UTCTimestamp, open: candle.open, high: candle.high, low: candle.low, close: candle.close })));
     addTradeLevelLine(series, spec.entry, '', gold, true);
-    const placement = snapshotLevelPlacement(spec, candles);
+    const placement = data.placement ?? snapshotLevelPlacement(spec, candles);
     if (placement.tp === 'in') addTradeLevelLine(series, spec.takeProfit, 'TP', up, true);
     if (placement.sl === 'in') addTradeLevelLine(series, spec.stopLoss, 'SL', down, true);
     // Each marker sits on the candle that contains the entry or the exit moment.
@@ -10176,7 +10177,7 @@ function TelegramSnapshotPage({ id }: { id: string }) {  const chartRef = useRef
       chart.remove();
     };
   }, [data]);
-  const placement = snapshotLevelPlacement(data?.spec ?? { takeProfit: 0, stopLoss: 0 }, data?.candles ?? []);
+  const placement = data?.placement ?? snapshotLevelPlacement(data?.spec ?? { takeProfit: 0, stopLoss: 0 }, data?.candles ?? []);
   const farBadges: { key: string; label: string; price: number; side: 'above' | 'below'; color: string }[] = [];
   if (data && placement.tp !== 'in') farBadges.push({ key: 'tp', label: 'TP', price: data.spec.takeProfit, side: placement.tp, color: '#00d18f' });
   if (data && placement.sl !== 'in') farBadges.push({ key: 'sl', label: 'SL', price: data.spec.stopLoss, side: placement.sl, color: '#ff365c' });

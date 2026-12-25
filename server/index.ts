@@ -6343,6 +6343,8 @@ const TELEGRAM_SNAPSHOTS = new Map<string, { payload: TelegramSnapshotPayload; e
 type TelegramSnapshotPayload = {
   spec: Omit<TelegramChartSpec, 'openedAt' | 'closedAt' | 'closePrice'> & { openedAt: number; closedAt: number | null; closePrice: number | null };
   candles: { time: number; open: number; high: number; low: number; close: number }[];
+  // Decided on the server from the same candles: a level outside the candles is drawn as a badge.
+  placement?: { tp: 'in' | 'above' | 'below'; sl: 'in' | 'above' | 'below' };
 };
 
 function telegramSnapshotWindow(all: Candle[], spec: TelegramChartSpec): Candle[] {
@@ -6377,12 +6379,13 @@ async function captureTelegramSnapshot(id: string): Promise<Buffer> {
 }
 
 // Keeps the last 20 chart images that were built for Telegram, so a bad picture can be inspected exactly as it was sent.
-function saveChartDebugImage(spec: TelegramChartSpec, png: Buffer) {
+function saveChartDebugImage(spec: TelegramChartSpec, png: Buffer, meta: Record<string, unknown>) {
   try {
     const dir = path.join(DATA_DIR, 'chart-debug');
     fs.mkdirSync(dir, { recursive: true });
     const name = `${spec.tradeId.replace('#', '')}-${spec.symbol}-${spec.timeframe}-${Date.now()}.png`;
     fs.writeFileSync(path.join(dir, name), png);
+    fs.writeFileSync(path.join(dir, name.replace(/\.png$/, '.json')), JSON.stringify({ tradeId: spec.tradeId, symbol: spec.symbol, timeframe: spec.timeframe, side: spec.side, ...meta }, null, 2));
     const files = fs.readdirSync(dir).sort();
     for (const file of files.slice(0, Math.max(0, files.length - 20))) fs.unlinkSync(path.join(dir, file));
   } catch (error) {
@@ -6403,17 +6406,22 @@ async function generateTelegramChartImage(spec: TelegramChartSpec): Promise<Buff
   }
   const candles = telegramSnapshotWindow(all, spec);
   if (candles.length < 5) throw new Error('Not enough candles for the chart.');
+  const candleHigh = Math.max(...candles.map(c => c.high));
+  const candleLow = Math.min(...candles.map(c => c.low));
+  const sideOf = (price: number): 'in' | 'above' | 'below' => (price > candleHigh ? 'above' : price < candleLow ? 'below' : 'in');
+  const placement = { tp: sideOf(spec.takeProfit), sl: sideOf(spec.stopLoss) };
   const id = crypto.randomUUID();
   TELEGRAM_SNAPSHOTS.set(id, {
     payload: {
       spec: { ...spec, openedAt: spec.openedAt, closedAt: spec.closedAt ?? null, closePrice: spec.closePrice ?? null },
-      candles: candles.map(candle => ({ time: Math.floor(candle.openTime / 1000), open: candle.open, high: candle.high, low: candle.low, close: candle.close }))
+      candles: candles.map(candle => ({ time: Math.floor(candle.openTime / 1000), open: candle.open, high: candle.high, low: candle.low, close: candle.close })),
+      placement
     },
     expiresAt: Date.now() + 120_000
   });
   try {
     const png = await captureTelegramSnapshot(id);
-    saveChartDebugImage(spec, png);
+    saveChartDebugImage(spec, png, { candles: candles.length, candleHigh, candleLow, placement, takeProfit: spec.takeProfit, stopLoss: spec.stopLoss });
     return png;
   } finally {
     TELEGRAM_SNAPSHOTS.delete(id);
