@@ -10154,7 +10154,10 @@ function TelegramSnapshotPage({ id }: { id: string }) {
       markers.push({ time: candleAt(spec.closedAt), position: 'aboveBar', color: won ? up : down, shape: 'arrowDown', text: `${won ? 'TP' : 'SL'} ${fmtPrice(spec.closePrice)}` });
     }
     createSeriesMarkers(series, markers.sort((a, b) => (a.time as number) - (b.time as number)));
-    chart.timeScale().fitContent();
+    // Zoom to the entry: 89 candles before it on small timeframes, 59 on daily (plus the entry candle), then everything after it.
+    const entryBar = candles.findIndex(candle => candle.time === (candleAt(spec.openedAt) as number));
+    const fromBar = Math.max(0, (entryBar < 0 ? 0 : entryBar) - (spec.timeframe === '1d' ? 59 : 89));
+    chart.timeScale().setVisibleLogicalRange({ from: fromBar, to: candles.length - 1 + 10 });
     const timer = window.setTimeout(() => setReady(true), 300);
     return () => {
       window.clearTimeout(timer);
