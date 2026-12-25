@@ -1147,13 +1147,12 @@ let futuresSymbols: SymbolInfo[] = [];
 let futuresTickers = new Map<string, PriceTicker>();
 const SUPPORTED_TIMEFRAMES: Timeframe[] = ['1m', '5m', '10m', '15m', '1h', '2h', '4h', '1d'];
 const DEFAULT_SELECTED_TIMEFRAMES: Timeframe[] = [...SUPPORTED_TIMEFRAMES];
-// Demo accounts: five isolated paper accounts. Each starts with its own capital, holds one trade at a time,
-// takes the next matching spot signal once it is flat, and keeps its own settings (synced from the Demo page).
+// Demo accounts: one isolated paper account per strategy. Each starts with its own capital, holds one trade at a time,
+// takes the next matching spot signal of its own strategy once it is flat, and keeps its own settings (synced from the Demo page).
 // They never touch the shared signal list, the Spot & Futures ledger or Binance.
-const DEMO_PROFILE_COUNT = 5;
 const DEMO_STARTING_USDT = 1000;
 const DEMO_ROUND_TRIP_FEE_PCT = 0.2;
-type DemoAccountSettings = { scope: 'single' | 'all'; coins: string[]; timeframes: Timeframe[]; strategyIds: string[]; running: boolean };
+type DemoAccountSettings = { scope: 'single' | 'all'; coins: string[]; timeframes: Timeframe[]; running: boolean };
 type DemoAccountTrade = {
   id: number;
   signalId: number;
@@ -1172,7 +1171,7 @@ type DemoAccountTrade = {
   pnlPct?: number;
 };
 type DemoAccount = {
-  profileId: number;
+  strategyId: string;
   startingUsdt: number;
   balanceUsdt: number;
   settings: DemoAccountSettings;
@@ -1180,7 +1179,7 @@ type DemoAccount = {
   updatedAt: number;
 };
 function defaultDemoAccountSettings(): DemoAccountSettings {
-  return { scope: 'single', coins: ['BTCUSDT'], timeframes: ['1m'], strategyIds: ['scalp-breakout-20'], running: false };
+  return { scope: 'all', coins: [], timeframes: [], running: false };
 }
 function sanitizeDemoAccountSettings(input: unknown): DemoAccountSettings {
   const body = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
@@ -1188,31 +1187,43 @@ function sanitizeDemoAccountSettings(input: unknown): DemoAccountSettings {
     ? value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0).slice(0, max)
     : [];
   return {
-    scope: body.scope === 'all' ? 'all' : 'single',
+    scope: body.scope === 'single' ? 'single' : 'all',
     coins: names(body.coins, 500),
     timeframes: names(body.timeframes, 8).filter((item): item is Timeframe => SUPPORTED_TIMEFRAMES.includes(item as Timeframe)),
-    strategyIds: names(body.strategyIds, 100),
     running: body.running === true
   };
 }
-function ensureDemoAccounts(saved: unknown): DemoAccount[] {
+function restoreDemoAccounts(saved: unknown): DemoAccount[] {
   const list = Array.isArray(saved) ? saved as Partial<DemoAccount>[] : [];
-  return Array.from({ length: DEMO_PROFILE_COUNT }, (_, index) => {
-    const profileId = index + 1;
-    const found = list.find(item => item?.profileId === profileId);
-    const balance = Number(found?.balanceUsdt);
-    const savedTrades = found?.trades;
-    return {
-      profileId,
-      startingUsdt: DEMO_STARTING_USDT,
-      balanceUsdt: Number.isFinite(balance) && balance >= 0 ? balance : DEMO_STARTING_USDT,
-      settings: found?.settings ? sanitizeDemoAccountSettings(found.settings) : defaultDemoAccountSettings(),
-      trades: Array.isArray(savedTrades) ? savedTrades : [],
-      updatedAt: Number(found?.updatedAt) || Date.now()
-    };
-  });
+  return list
+    .filter(item => typeof item?.strategyId === 'string' && item.strategyId.length > 0)
+    .map(item => {
+      const balance = Number(item.balanceUsdt);
+      return {
+        strategyId: item.strategyId as string,
+        startingUsdt: DEMO_STARTING_USDT,
+        balanceUsdt: Number.isFinite(balance) && balance >= 0 ? balance : DEMO_STARTING_USDT,
+        settings: item.settings ? sanitizeDemoAccountSettings(item.settings) : defaultDemoAccountSettings(),
+        trades: Array.isArray(item.trades) ? item.trades : [],
+        updatedAt: Number(item.updatedAt) || Date.now()
+      };
+    });
 }
-let demoAccounts: DemoAccount[] = ensureDemoAccounts(undefined);
+// One account per enabled strategy. Runs on load and before serving, so a newly enabled strategy gets its own page.
+function ensureDemoAccountsForStrategies() {
+  for (const strategy of strategies) {
+    if (demoAccounts.some(account => account.strategyId === strategy.id)) continue;
+    demoAccounts.push({
+      strategyId: strategy.id,
+      startingUsdt: DEMO_STARTING_USDT,
+      balanceUsdt: DEMO_STARTING_USDT,
+      settings: defaultDemoAccountSettings(),
+      trades: [],
+      updatedAt: Date.now()
+    });
+  }
+}
+let demoAccounts: DemoAccount[] = [];
 let selectedStrategies = new Set<string>();
 let selectedTimeframes = new Set<Timeframe>(DEFAULT_SELECTED_TIMEFRAMES);
 let selectedExitModes = new Set<ExitMode>(['strategy-defined']);
@@ -4425,6 +4436,7 @@ function syncExecutionSignalsFromDashboard() {
 function loadState() {
   if (!fs.existsSync(STATE_FILE)) {
     selectedStrategies = new Set(strategies.map(strategy => strategy.id));
+    ensureDemoAccountsForStrategies();
     return;
   }
   const data = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')) as { signals?: TradeSignal[]; executionSignals?: TradeSignal[]; notifications?: typeof notifications; nextSignalId?: number; selectedStrategies?: string[]; selectedTimeframes?: Timeframe[]; selectedExitMode?: ExitMode; selectedExitModes?: ExitMode[]; selectedMarketScope?: StrategyMarketScope; liveExecutionRules?: Partial<LiveExecutionRules>; ledgerSimulationSettings?: Partial<LedgerSimulationSettings>; telegramRuntimeSettings?: Partial<TelegramRuntimeSettings> };
@@ -4432,7 +4444,8 @@ function loadState() {
   signals.push(...(data.signals ?? []).filter(signal => signal.openedAt >= signalRetentionStart).map(signal => ({ ...signal })));
   executionSignals.push(...(data.executionSignals ?? data.signals ?? []).filter(signal => signal.openedAt >= signalRetentionStart).map(signal => ({ ...signal })));
   notifications.push(...(data.notifications ?? []));
-  demoAccounts = ensureDemoAccounts((data as { demoAccounts?: unknown }).demoAccounts);
+  demoAccounts = restoreDemoAccounts((data as { demoAccounts?: unknown }).demoAccounts);
+  ensureDemoAccountsForStrategies();
   let repairedState = false;
   // Trial mode: every enabled strategy is selected, including ones added later.
   selectedStrategies = new Set(strategies.map(strategy => strategy.id));
@@ -7443,7 +7456,7 @@ function offerSignalToDemoAccounts(signal: TradeSignal) {
     if (account.trades.some(trade => trade.status === 'OPEN')) continue;
     if (settings.scope === 'single' && settings.coins[0] && signal.symbol !== settings.coins[0]) continue;
     if (settings.timeframes.length > 0 && !settings.timeframes.includes(signal.timeframe)) continue;
-    if (settings.strategyIds.length > 0 && !settings.strategyIds.includes(signal.strategyId)) continue;
+    if (signal.strategyId !== account.strategyId) continue;
     account.trades.push({
       id: signal.id,
       signalId: signal.id,
@@ -7493,14 +7506,23 @@ function closeDemoAccountTrade(account: DemoAccount, trade: DemoAccountTrade, ex
 }
 
 function demoAccountView(account: DemoAccount) {
+  const strategy = strategies.find(item => item.id === account.strategyId);
+  let openPnlPct = 0;
+  const trades = account.trades.map(trade => {
+    if (trade.status !== 'OPEN') return trade;
+    const markPrice = tickers.get(trade.symbol)?.price;
+    const livePnlPct = markPrice && markPrice > 0 ? percent(trade.entry, markPrice, trade.side) - DEMO_ROUND_TRIP_FEE_PCT : 0;
+    openPnlPct = livePnlPct;
+    return { ...trade, markPrice, livePnlPct };
+  });
+  const openPnlUsdt = account.balanceUsdt * openPnlPct / 100;
   return {
     ...account,
-    trades: account.trades.map(trade => {
-      if (trade.status !== 'OPEN') return trade;
-      const markPrice = tickers.get(trade.symbol)?.price;
-      const livePnlPct = markPrice && markPrice > 0 ? percent(trade.entry, markPrice, trade.side) - DEMO_ROUND_TRIP_FEE_PCT : 0;
-      return { ...trade, markPrice, livePnlPct };
-    })
+    trades,
+    strategyName: strategy?.name ?? account.strategyId,
+    risk: strategy?.risk ?? 'medium',
+    openPnlUsdt,
+    equityUsdt: account.balanceUsdt + openPnlUsdt
   };
 }
 
@@ -8545,26 +8567,28 @@ app.get('/api/portfolio/live-ledger', requireAuth, async (req, res) => {
     res.status(500).json({ ok: false, message: error instanceof Error ? error.message : 'Unable to build live portfolio ledger.' });
   }
 });
-function findDemoAccount(profileId: unknown) {
-  const id = Number(profileId);
-  return demoAccounts.find(account => account.profileId === id);
+function findDemoAccount(strategyId: unknown) {
+  return demoAccounts.find(account => account.strategyId === String(strategyId));
 }
 app.get('/api/demo/accounts', (_req, res) => {
-  res.json({ accounts: demoAccounts.map(demoAccountView) });
+  ensureDemoAccountsForStrategies();
+  res.json({ accounts: demoAccounts.map(account => demoAccountView(account)) });
 });
-// Demo profile settings, synced from the Demo page (admin only).
-app.put('/api/demo/accounts/:profileId/settings', requireAdmin, (req, res) => {
-  const account = findDemoAccount(req.params.profileId);
-  if (!account) return res.status(404).json({ ok: false, message: 'Unknown demo profile.' });
+// Demo settings, synced from the Demo page (admin only).
+app.put('/api/demo/accounts/:strategyId/settings', requireAdmin, (req, res) => {
+  ensureDemoAccountsForStrategies();
+  const account = findDemoAccount(req.params.strategyId);
+  if (!account) return res.status(404).json({ ok: false, message: 'Unknown strategy.' });
   account.settings = sanitizeDemoAccountSettings(req.body);
   account.updatedAt = Date.now();
   saveState();
   res.json({ ok: true, settings: account.settings });
 });
-// Resets one demo profile to its starting capital and clears its trades. An open trade is dropped.
-app.post('/api/demo/accounts/:profileId/reset', requireAdmin, (req, res) => {
-  const account = findDemoAccount(req.params.profileId);
-  if (!account) return res.status(404).json({ ok: false, message: 'Unknown demo profile.' });
+// Resets one strategy's demo account to its starting capital and clears its trades. An open trade is dropped.
+app.post('/api/demo/accounts/:strategyId/reset', requireAdmin, (req, res) => {
+  ensureDemoAccountsForStrategies();
+  const account = findDemoAccount(req.params.strategyId);
+  if (!account) return res.status(404).json({ ok: false, message: 'Unknown strategy.' });
   account.balanceUsdt = account.startingUsdt;
   account.trades = [];
   account.updatedAt = Date.now();

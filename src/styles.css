@@ -24911,3 +24911,20 @@ body,
 .demo-reset-button { height: 38px; padding: 0 16px; border-radius: 9px; border: 1px solid rgba(239, 68, 68, 0.55); background: transparent; color: #f87171; font-weight: 700; font-size: 13px; cursor: pointer; }
 .demo-reset-button:disabled { opacity: 0.4; cursor: not-allowed; }
 .demo-reset-button:not(:disabled):hover { background: rgba(239, 68, 68, 0.08); }
+/* ===== Demo overview: totals, controls, clickable strategy cards, setting chips ===== */
+.demo-overview-totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.demo-overview-total { display: grid; gap: 6px; padding: 14px 16px; border-radius: 14px; border: 1px solid var(--border); background: var(--panel-strong); }
+.demo-overview-total span { font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--soft-text); }
+.demo-overview-total strong { font-size: 20px; }
+.demo-overview-total small { font-size: 13px; font-weight: 600; }
+.demo-overview-total.is-main { border-color: color-mix(in srgb, var(--accent) 40%, var(--border)); }
+.demo-overview-controls { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }
+.demo-control-button { padding: 9px 14px; border-radius: 10px; border: 1px solid var(--border); background: var(--panel-strong); color: inherit; font-weight: 600; cursor: pointer; }
+.demo-control-button:hover { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.demo-control-button.active { border-color: color-mix(in srgb, var(--success) 60%, var(--border)); color: var(--success); }
+.simulation-compare-card { cursor: pointer; }
+.sim-card-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.sim-chip { padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 700; border: 1px solid var(--border); color: var(--soft-text); background: color-mix(in srgb, var(--panel-strong) 70%, transparent); }
+.sim-chip.risk-low { color: var(--success); }
+.sim-chip.risk-medium { color: var(--accent); }
+.sim-chip.risk-high { color: var(--danger); }
