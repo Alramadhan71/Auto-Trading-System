@@ -24861,3 +24861,13 @@ body,
 .bx-links a { color: #3b82f6; }
 @media (max-width: 900px) { .bx-layout, .bx-fields { grid-template-columns: 1fr; } .bx-stats { grid-template-columns: 1fr; } }.bx-panel .bx-actions button, .bx-panel .bx-buttons button, .bx-panel .bx-actions > button { height: 38px; padding: 0 18px; border-radius: 10px; font-size: 13px; font-weight: 600; border: 1px solid #3b82f6; background: #3b82f6; color: #fff; }
 .bx-panel .bx-actions button.ghost, .bx-panel .bx-buttons button.ghost { background: #0d1622; border-color: rgba(169, 187, 207, 0.22); color: #e6edf5; }
+/* ---- Holdings + Binance spot trades ---- */
+.binance-holdings-list, .binance-spot-table { display: flex; flex-direction: column; }
+.binance-holdings-row { display: grid; grid-template-columns: 90px 1fr 1fr 90px; gap: 12px; align-items: center; padding: 12px 4px; border-bottom: 1px solid rgba(169, 187, 207, 0.12); font-size: 14px; }
+.binance-holdings-row span { text-align: right; color: #c9d4e2; }
+.binance-holdings-empty { color: #8fa0b5; font-size: 13px; margin: 8px 0 0; }
+.binance-spot-row { display: grid; grid-template-columns: 1.4fr 1fr .7fr 1fr 1fr 1.1fr 1fr; gap: 10px; align-items: center; padding: 10px 4px; border-bottom: 1px solid rgba(169, 187, 207, 0.12); font-size: 13px; }
+.binance-spot-row.head { color: #8fa0b5; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; border-bottom-color: rgba(169, 187, 207, 0.22); }
+.binance-spot-row span { color: #c9d4e2; }
+.binance-spot-row span.good, .binance-holdings-row span.good { color: #22c55e; }
+.binance-spot-row span.bad, .binance-holdings-row span.bad { color: #ef4444; }

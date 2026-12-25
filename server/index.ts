@@ -8669,6 +8669,129 @@ app.get('/api/portfolio/live-summary', requireAuth, async (req, res) => {
     res.status(500).json({ ok: false, message: error instanceof Error ? error.message : 'Unable to build live portfolio summary.' });
   }
 });
+// Full spot trade history from Binance, stored locally and synced incrementally (per symbol, by trade id).
+const BINANCE_SPOT_HISTORY_FILE = path.join(DATA_DIR, 'binance-spot-history.json');
+type BinanceSpotHistoryTrade = {
+  key: string;
+  symbol: string;
+  id: number;
+  orderId: number;
+  side: 'BUY' | 'SELL';
+  price: number;
+  qty: number;
+  quoteQty: number;
+  commission: number;
+  commissionAsset: string;
+  time: number;
+};
+type BinanceSpotHistoryStore = { symbols: string[]; trades: BinanceSpotHistoryTrade[]; lastSyncAt: number | null; lastError: string | null };
+const SPOT_HISTORY_SYNC_INTERVAL_MS = 5 * 60 * 1000;
+function loadSpotHistoryStore(): BinanceSpotHistoryStore {
+  const empty: BinanceSpotHistoryStore = { symbols: [], trades: [], lastSyncAt: null, lastError: null };
+  try {
+    const parsed = JSON.parse(fs.readFileSync(BINANCE_SPOT_HISTORY_FILE, 'utf8')) as Partial<BinanceSpotHistoryStore>;
+    return { ...empty, ...parsed, symbols: parsed.symbols ?? [], trades: parsed.trades ?? [] };
+  } catch {
+    return empty;
+  }
+}
+let spotHistoryStore: BinanceSpotHistoryStore = loadSpotHistoryStore();
+function saveSpotHistoryStore() {
+  const tmp = `${BINANCE_SPOT_HISTORY_FILE}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(spotHistoryStore));
+  fs.renameSync(tmp, BINANCE_SPOT_HISTORY_FILE);
+}
+let spotHistorySyncRun: Promise<void> | null = null;
+async function syncBinanceSpotHistory() {
+  const credentials = decryptSecret();
+  if (!credentials || !binanceVaultState.connected) return;
+  const wallet = await readBinanceWalletSummary();
+  const openOrders = await readSpotOpenOrders();
+  const symbols = [...new Set([
+    ...spotHistoryStore.symbols,
+    ...wallet.balances.filter(balance => balance.asset !== 'USDT' && balance.total > 0).map(balance => `${balance.asset}USDT`),
+    ...openOrders.map(order => String(order.symbol ?? ''))
+  ].filter(Boolean))].slice(0, 200);
+  const byKey = new Map(spotHistoryStore.trades.map(trade => [trade.key, trade]));
+  const maxIdBySymbol = new Map<string, number>();
+  for (const trade of spotHistoryStore.trades) {
+    maxIdBySymbol.set(trade.symbol, Math.max(maxIdBySymbol.get(trade.symbol) ?? 0, trade.id));
+  }
+  const knownSymbols = new Set(spotHistoryStore.symbols);
+  const errors: string[] = [];
+  for (const symbol of symbols) {
+    try {
+      const previousMax = maxIdBySymbol.get(symbol);
+      let query: Record<string, string> = previousMax !== undefined
+        ? { symbol, fromId: String(previousMax + 1), limit: '1000' }
+        : { symbol, startTime: '0', limit: '1000' };
+      for (let page = 0; page < 100; page += 1) {
+        const rows = await signedBinanceRequest<BinanceSpotTrade[]>(BINANCE_REST, '/api/v3/myTrades', credentials.apiKey, credentials.secretKey, query);
+        for (const row of rows) {
+          const id = Number(row.id);
+          const key = `${symbol}:${id}`;
+          byKey.set(key, {
+            key,
+            symbol,
+            id,
+            orderId: Number(row.orderId ?? 0),
+            side: row.isBuyer ? 'BUY' : 'SELL',
+            price: Number(row.price ?? 0),
+            qty: Number(row.qty ?? 0),
+            quoteQty: Number(row.quoteQty ?? 0),
+            commission: Number(row.commission ?? 0),
+            commissionAsset: String(row.commissionAsset ?? ''),
+            time: Number(row.time ?? 0)
+          });
+        }
+        if (rows.length === 0) break;
+        knownSymbols.add(symbol);
+        if (rows.length < 1000) break;
+        const lastId = Math.max(...rows.map(row => Number(row.id)));
+        query = { symbol, fromId: String(lastId + 1), limit: '1000' };
+        await new Promise(resolve => setTimeout(resolve, 150));
+      }
+    } catch (error) {
+      errors.push(`${symbol}: ${error instanceof Error ? error.message : 'failed'}`);
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  spotHistoryStore = {
+    symbols: [...knownSymbols],
+    trades: [...byKey.values()].sort((a, b) => a.time - b.time),
+    lastSyncAt: Date.now(),
+    lastError: errors.length > 0 ? errors.slice(0, 5).join(' | ') : null
+  };
+  saveSpotHistoryStore();
+}
+function ensureSpotHistorySync(force = false) {
+  if (spotHistorySyncRun) return spotHistorySyncRun;
+  if (!binanceVaultState.connected) return null;
+  if (!force && spotHistoryStore.lastSyncAt && Date.now() - spotHistoryStore.lastSyncAt < SPOT_HISTORY_SYNC_INTERVAL_MS) return null;
+  spotHistorySyncRun = syncBinanceSpotHistory()
+    .catch(error => {
+      spotHistoryStore.lastError = error instanceof Error ? error.message : 'Spot history sync failed.';
+      saveSpotHistoryStore();
+    })
+    .finally(() => {
+      spotHistorySyncRun = null;
+    });
+  return spotHistorySyncRun;
+}
+setInterval(() => { ensureSpotHistorySync(); }, SPOT_HISTORY_SYNC_INTERVAL_MS).unref();
+app.get('/api/binance/spot-history', requireAuth, (_req, res) => {
+  ensureSpotHistorySync();
+  res.json({
+    ok: true,
+    connected: binanceVaultState.connected,
+    syncing: Boolean(spotHistorySyncRun),
+    lastSyncAt: spotHistoryStore.lastSyncAt,
+    lastError: spotHistoryStore.lastError,
+    count: spotHistoryStore.trades.length,
+    trades: [...spotHistoryStore.trades].sort((a, b) => b.time - a.time).slice(0, 1000)
+  });
+});
+
 let binanceLedgerCache: { key: string; createdAt: number; payload: unknown } | null = null;
 async function tryBinanceLiveLedger(filters: BinanceLivePortfolioFilters) {
   if (!binanceVaultState.connected) return null;

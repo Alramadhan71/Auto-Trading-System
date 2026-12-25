@@ -328,6 +328,15 @@ type BinanceWalletSummary = {
   }[];
 };
 
+type BinanceSpotHistoryResponse = {
+  ok: boolean;
+  connected: boolean;
+  syncing: boolean;
+  lastSyncAt: number | null;
+  lastError: string | null;
+  count: number;
+  trades: { key: string; symbol: string; id: number; orderId: number; side: 'BUY' | 'SELL'; price: number; qty: number; quoteQty: number; commission: number; commissionAsset: string; time: number }[];
+};
 type LivePortfolioLedgerResponse = {
   ok: boolean;
   source?: string;
@@ -4331,6 +4340,7 @@ function AutoTradePage({
   const [chartTrade, setChartTrade] = useState<TradeChartTrade | null>(null);
   const [livePortfolioSummary, setLivePortfolioSummary] = useState<LivePortfolioSummaryResponse | null>(null);
   const [livePortfolioData, setLivePortfolioData] = useState<LivePortfolioLedgerResponse | null>(null);
+  const [binanceSpotHistory, setBinanceSpotHistory] = useState<BinanceSpotHistoryResponse | null>(null);
   const [livePortfolioLoading, setLivePortfolioLoading] = useState(false);
   const liveRulesAutoSaveReadyRef = useRef(false);
   const liveRulesAutoSaveTimerRef = useRef<number | null>(null);
@@ -5852,6 +5862,23 @@ function AutoTradePage({
 
   useEffect(() => {
     if (portalView !== 'user' && portalView !== 'admin') return;
+    if (autoMode !== 'live' || portfolioWorkspaceTab !== 'ledger' || !binanceConnection.saved) return;
+    let cancelled = false;
+    const load = () => {
+      api<BinanceSpotHistoryResponse>('/api/binance/spot-history')
+        .then(response => { if (!cancelled) setBinanceSpotHistory(response); })
+        .catch(() => {});
+    };
+    load();
+    const timer = window.setInterval(load, 20000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [portalView, autoMode, portfolioWorkspaceTab, binanceConnection.saved]);
+
+  useEffect(() => {
+    if (portalView !== 'user' && portalView !== 'admin') return;
     api<{ ok: boolean; rules: LiveRulesPayload }>('/api/live-rules')
       .then(({ rules }) => {
         setVenueMode('spot');
@@ -7017,25 +7044,15 @@ function AutoTradePage({
                 : selectedShadowProfile?.name ?? 'Shadow snapshot'}</span>
             </div>
             <div className="trade-extremes-row trade-extremes-row-top">
-              <button type="button" className="trade-extreme-card">
-                <span>{autoMode === 'live' ? 'Wallet Total' : 'Starting Capital'}</span>
-                <strong>{autoMode === 'live' && binanceConnection.saved ? `${fmtMoney(binanceWalletTotalUsdt)} USDT` : `$${fmt(effectiveStartingCapital || 0)}`}</strong>
-                <small>{autoMode === 'live' ? 'Current tracked live balance' : 'Saved starting capital'}</small>
-              </button>
+              {autoMode !== 'live' && <button type="button" className="trade-extreme-card">
+                <span>Starting Capital</span>
+                <strong>{`$${fmt(effectiveStartingCapital || 0)}`}</strong>
+                <small>Saved starting capital</small>
+              </button>}
               <button type="button" className="trade-extreme-card">
                 <span>{autoMode === 'live' ? 'Live Capital' : 'Current Capital'}</span>
-                <strong className={effectiveCurrentCapital >= effectiveStartingCapital ? 'good' : 'bad'}>{`$${fmt(effectiveCurrentCapital || 0)}`}</strong>
+                <strong className={effectiveCurrentCapital >= effectiveStartingCapital ? 'good' : 'bad'}>{autoMode === 'live' ? `$${(effectiveCurrentCapital || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : `$${fmt(effectiveCurrentCapital || 0)}`}</strong>
                 <small>{`${activePortfolioChangePct >= 0 ? '+' : ''}${activePortfolioChangePct.toFixed(2)}% total`}</small>
-              </button>
-              <button type="button" className="trade-extreme-card">
-                <span>Accepted</span>
-                <strong className="good">{effectiveAcceptedTotal}</strong>
-                <small>Trades accepted into the portfolio ledger</small>
-              </button>
-              <button type="button" className="trade-extreme-card">
-                <span>Rejected</span>
-                <strong className={effectiveRejectedTotal > 0 ? 'bad' : ''}>{effectiveRejectedTotal}</strong>
-                <small>Signals blocked by active rules</small>
               </button>
               <button type="button" className="trade-extreme-card">
                 <span>Net PnL</span>
@@ -7043,6 +7060,43 @@ function AutoTradePage({
                 <small>Open and closed portfolio performance</small>
               </button>
             </div>
+          </section>}
+          {portfolioWorkspaceTab === 'summary' && autoMode === 'live' && binanceConnection.saved && <section className="portfolio-card binance-holdings-section">
+            <div className="portfolio-card-head">
+              <strong>Holdings</strong>
+              <span>{binanceWallet.updatedAt ? `Binance · ${entryTime(binanceWallet.updatedAt)}` : 'Reading Binance'}</span>
+            </div>
+            {visibleBinanceBalances.length > 0
+              ? <div className="binance-holdings-list">
+                {visibleBinanceBalances.map(balance => <div key={balance.asset} className="binance-holdings-row">
+                  <strong>{balance.asset}</strong>
+                  <span>{`${fmt(balance.total)} ${balance.asset}`}</span>
+                  <span>{`${fmtMoney(balance.valueUsdt)} USDT`}</span>
+                  <span className={balance.change24hPct >= 0 ? 'good' : 'bad'}>{`${balance.change24hPct >= 0 ? '+' : ''}${balance.change24hPct.toFixed(2)}%`}</span>
+                </div>)}
+              </div>
+              : <p className="binance-holdings-empty">{binanceWallet.ok ? 'No assets above 1 USD.' : 'Binance wallet is not readable right now.'}</p>}
+          </section>}
+          {portfolioWorkspaceTab === 'ledger' && autoMode === 'live' && binanceConnection.saved && <section className="portfolio-card binance-spot-history">
+            <div className="portfolio-card-head">
+              <strong>Binance Spot Trades</strong>
+              <span>{binanceSpotHistory?.syncing ? 'Syncing…' : binanceSpotHistory?.lastSyncAt ? `Synced ${entryTime(binanceSpotHistory.lastSyncAt)}` : 'Not synced yet'}</span>
+            </div>
+            {binanceSpotHistory?.lastError && <small className="binance-holdings-empty">{binanceSpotHistory.lastError}</small>}
+            {binanceSpotHistory && binanceSpotHistory.trades.length > 0
+              ? <div className="binance-spot-table">
+                <div className="binance-spot-row head"><span>Time</span><span>Pair</span><span>Side</span><span>Qty</span><span>Price</span><span>Total USDT</span><span>Fee</span></div>
+                {binanceSpotHistory.trades.map(trade => <div key={trade.key} className="binance-spot-row">
+                  <span>{entryTime(trade.time)}</span>
+                  <span>{trade.symbol}</span>
+                  <span className={trade.side === 'BUY' ? 'good' : 'bad'}>{trade.side}</span>
+                  <span>{fmt(trade.qty)}</span>
+                  <span>{fmt(trade.price)}</span>
+                  <span>{fmtMoney(trade.quoteQty)}</span>
+                  <span>{`${fmt(trade.commission)} ${trade.commissionAsset}`}</span>
+                </div>)}
+              </div>
+              : <p className="binance-holdings-empty">No spot trades synced yet.</p>}
           </section>}
           {portfolioWorkspaceTab === 'ledger' && <section className="portfolio-card portfolio-ledger-section">
             <div className="portfolio-card-head">
@@ -7052,7 +7106,7 @@ function AutoTradePage({
               <div className="trade-extremes-row trade-extremes-row-top">
                 <button type="button" className="trade-extreme-card">
                   <span>{autoMode === 'shadow' ? 'Current Shadow Capital' : 'Current Live Capital'}</span>
-                  <strong className={effectiveCurrentCapital >= effectiveStartingCapital ? 'good' : 'bad'}>{`$${fmt(effectiveCurrentCapital || 0)}`}</strong>
+                  <strong className={effectiveCurrentCapital >= effectiveStartingCapital ? 'good' : 'bad'}>{autoMode === 'live' ? `$${(effectiveCurrentCapital || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : `$${fmt(effectiveCurrentCapital || 0)}`}</strong>
                   <small>{`${activePortfolioChangePct >= 0 ? '+' : ''}${activePortfolioChangePct.toFixed(2)}% total`}</small>
                 </button>
                 <button type="button" className="trade-extreme-card">
