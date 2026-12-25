@@ -6120,766 +6120,6 @@ async function buildBinanceLivePortfolio(filters: BinanceLivePortfolioFilters) {
   };
 }
 
-function parseTelegramCardData(title: string, message: string, level: 'info' | 'win' | 'loss'): TelegramCardData {
-  const chunks = message.split('|').map(part => part.trim()).filter(Boolean);
-  const tradeId = title.match(/T-[0-9A-Z]+/)?.[0] ?? '#--';
-  const market = chunks[0]?.toUpperCase() ?? '--';
-  const symbolAndSide = chunks[1] ?? '';
-  const symbolAndSideParts = symbolAndSide.split(/\s+/).filter(Boolean);
-  const symbol = symbolAndSideParts[0] ?? (market.startsWith('SPOT') || market.startsWith('FUTURES') ? 'UNKNOWN' : market);
-  const side = symbolAndSideParts.includes('LONG') ? 'LONG' : symbolAndSideParts.includes('SHORT') ? 'SHORT' : 'UNKNOWN';
-  const direction = chunks.find(part => part.startsWith('Direction '))?.replace('Direction ', '')
-    ?? chunks.find(part => part.startsWith('Closed '))?.replace('Closed ', '')
-    ?? (level === 'info' ? 'ENTRY' : level === 'loss' ? 'Stop Loss' : 'Take Profit');
-  const duration = chunks.find(part => part.startsWith('Duration '))?.replace('Duration ', '') ?? '--';
-  const entryPrice = chunks.find(part => part.startsWith('Entry price '))?.replace('Entry price ', '');
-  const closedPrice = chunks.find(part => part.startsWith('Closed price '))?.replace('Closed price ', '');
-  return {
-    idLabel: tradeId,
-    symbol,
-    side,
-    statusLabel: level === 'win' ? 'WIN' : level === 'loss' ? 'LOSS' : 'ENTRY',
-    marketLabel: market,
-    directionLabel: direction,
-    duration,
-    takeProfitPct: chunks.find(part => part.startsWith('TP '))?.replace('TP ', ''),
-    stopLossPct: chunks.find(part => part.startsWith('SL '))?.replace('SL ', ''),
-    pnl: formatPercent(chunks.find(part => part.startsWith('PnL '))?.replace('PnL ', '')),
-    pnlUsdt: chunks.find(part => part.startsWith('PnL USDT '))?.replace('PnL USDT ', ''),
-    netPnl: formatPercent(
-      chunks.find(part => part.startsWith('24h Net PnL '))?.replace('24h Net PnL ', '')
-        ?? chunks.find(part => part.startsWith('Net PnL '))?.replace('Net PnL ', '')
-        ?? lookup24hNetPnlLabel(tradeId)
-    ),
-    priceLabel: closedPrice ? 'Closed price' : 'Entry price',
-    priceValue: closedPrice ?? entryPrice ?? '--',
-    strategy: '',
-    timeframe: '',
-    entry: '',
-    takeProfit: '',
-    stopLoss: '',
-    confidence: '',
-    closeText: ''
-  };
-}
-
-function formatTelegramCaption(card: TelegramCardData) {
-  const channelLine = PUBLIC_TELEGRAM_INVITE_URL
-    ? `📣 <b>Public Channel on Telegram Link</b> ${escapeHtml(PUBLIC_TELEGRAM_INVITE_URL)}`
-    : null;
-  const priceLabel = card.priceLabel ?? (card.statusLabel === 'ENTRY' ? 'Entry price' : 'Closed price');
-  return [
-    `#️⃣ <b>Trade:</b> ${escapeHtml(card.idLabel)}`,
-    `🪙 <b>Coin:</b> ${escapeHtml(card.symbol)}`,
-    `💵 <b>${escapeHtml(priceLabel)}:</b> ${escapeHtml(card.priceValue ?? '--')}`,
-    `🏛️ <b>Market:</b> ${escapeHtml(card.marketLabel)}`,
-    `${card.side === 'LONG' ? '🟢' : card.side === 'SHORT' ? '🟠' : '🔵'} <b>Side:</b> ${escapeHtml(card.side)}`,
-    `${card.statusLabel === 'WIN' ? '✅' : card.statusLabel === 'LOSS' ? '❌' : '🔵'} <b>Status:</b> ${escapeHtml(card.statusLabel)}`,
-    `🎯 <b>TP:</b> ${escapeHtml(card.takeProfitPct ?? '--')}`,
-    `🛑 <b>SL:</b> ${escapeHtml(card.stopLossPct ?? '--')}`,
-    `⏱️ <b>Duration:</b> ${escapeHtml(card.duration)}`,
-    card.pnlUsdt ? `💰 <b>PnL:</b> ${escapeHtml(card.pnlUsdt)}` : card.pnl ? `📈 <b>PnL:</b> ${escapeHtml(card.pnl)}` : '',
-    card.netPnl ? `📊 <b>24h Net PnL:</b> ${escapeHtml(card.netPnl)}` : '',
-    '',
-    ...(channelLine ? [channelLine, ''] : []),
-    `✨ <b>Auto Trading System By Muslim Alramadhan</b> ✨`
-  ].filter((line): line is string => line !== null).join('\n');
-}
-async function generateTelegramCard(card: TelegramCardData, level: 'info' | 'win' | 'loss', audience: 'public' | 'private' = 'public') {
-  {
-  const canvasWidth = 1280;
-  const canvasHeight = 720;
-  const isPrivatePremium = audience === 'private';
-  const isLong = card.side === 'LONG';
-  const isShort = card.side === 'SHORT';
-  const isWin = card.statusLabel === 'WIN' || level === 'win';
-  const isLoss = card.statusLabel === 'LOSS' || level === 'loss';
-  const sideAccent = isLong ? '#00D18F' : isShort ? '#FF7A1A' : '#38BDF8';
-  const sideDark = isLong ? '#062B20' : isShort ? '#321807' : '#082438';
-  const resultAccent = isWin ? '#00D18F' : isLoss ? '#FF365C' : '#38BDF8';
-  const resultDark = isWin ? '#062B20' : isLoss ? '#330A16' : '#082438';
-  const priceLabel = card.priceLabel ?? (card.statusLabel === 'ENTRY' ? 'Entry price' : 'Closed price');
-  const priceText = card.priceValue ?? '--';
-  const pnlText = card.pnl ?? '--';
-  const usdtText = card.pnlUsdt;
-  const netPnlText = card.netPnl ?? '--';
-  const statusText = card.statusLabel === 'ENTRY' ? 'ENTRY' : card.statusLabel;
-  const symbolFont = card.symbol.length > 13 ? 56 : card.symbol.length > 10 ? 64 : 76;
-  const priceFont = priceText.length > 13 ? 34 : 40;
-  const pnlFont = (usdtText ?? pnlText).length > 13 ? 42 : 52;
-  const premiumBadge = isPrivatePremium
-    ? `<g transform="translate(492 154)">
-        <rect x="0" y="0" width="296" height="38" rx="19" fill="#1B1510" stroke="#F5C86A" stroke-width="2"/>
-        <path d="M28 12 L36 22 L46 12 L54 22 L62 12 L58 29 H32 Z" fill="#F5C86A"/>
-        <text x="83" y="26" font-size="18" font-weight="950" fill="#F8E7B0" font-family="Segoe UI, Arial, sans-serif">PRIVATE PREMIUM</text>
-      </g>`
-    : '';
-  const premiumFrame = isPrivatePremium
-    ? `<rect x="48" y="42" width="1184" height="636" rx="25" fill="none" stroke="#F5C86A" stroke-width="3" stroke-opacity="0.52"/>
-       <path d="M80 184 H1200" stroke="#F5C86A" stroke-width="2" stroke-opacity="0.28"/>
-       <path d="M1008 72 L1180 72 L1180 84 L1022 84 Z" fill="#F5C86A" opacity="0.18"/>`
-    : '';
-  const sideArrow = isLong
-    ? `<path d="M74 150 L74 76 L42 76 L112 12 L182 76 L150 76 L150 150 Z" fill="${sideAccent}"/>`
-    : isShort
-      ? `<path d="M74 12 L150 12 L150 86 L182 86 L112 150 L42 86 L74 86 Z" fill="${sideAccent}"/>`
-      : `<circle cx="112" cy="82" r="58" fill="none" stroke="${sideAccent}" stroke-width="16"/><path d="M112 44 V88 L146 110" stroke="${sideAccent}" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`;
-  const resultMark = isWin
-    ? `<path d="M46 94 L86 134 L176 38" fill="none" stroke="${resultAccent}" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>`
-    : isLoss
-      ? `<path d="M58 42 L166 150 M166 42 L58 150" fill="none" stroke="${resultAccent}" stroke-width="24" stroke-linecap="round"/>`
-      : `<circle cx="112" cy="92" r="58" fill="none" stroke="${resultAccent}" stroke-width="18"/>
-         <path d="M112 52 V98 L148 120" stroke="${resultAccent}" stroke-width="16" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`;
-  const svg = `
-  <svg width="${canvasWidth}" height="${canvasHeight}" viewBox="0 0 ${canvasWidth} ${canvasHeight}" xmlns="http://www.w3.org/2000/svg">
-    <defs>
-      <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#05070A"/>
-        <stop offset="46%" stop-color="#0B1117"/>
-        <stop offset="100%" stop-color="#10151C"/>
-      </linearGradient>
-      <linearGradient id="sideGrad" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="${sideAccent}" stop-opacity="0.48"/>
-        <stop offset="48%" stop-color="${sideDark}"/>
-        <stop offset="100%" stop-color="#080B0F"/>
-      </linearGradient>
-      <linearGradient id="resultGrad" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="${resultAccent}" stop-opacity="0.45"/>
-        <stop offset="50%" stop-color="${resultDark}"/>
-        <stop offset="100%" stop-color="#080B0F"/>
-      </linearGradient>
-      <linearGradient id="line" x1="0" y1="0" x2="1" y2="0">
-        <stop offset="0%" stop-color="${sideAccent}"/>
-        <stop offset="52%" stop-color="#F5C86A"/>
-        <stop offset="100%" stop-color="${resultAccent}"/>
-      </linearGradient>
-      <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
-        <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#000000" flood-opacity="0.72"/>
-      </filter>
-      <filter id="glow">
-        <feGaussianBlur stdDeviation="12" result="blur"/>
-        <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
-      </filter>
-    </defs>
-
-    <rect width="${canvasWidth}" height="${canvasHeight}" fill="url(#bg)"/>
-    <path d="M0 92 H1280 M0 628 H1280" stroke="#1B2430" stroke-width="2"/>
-    <path d="M0 94 H1280" stroke="url(#line)" stroke-width="6"/>
-    <path d="M0 626 H1280" stroke="url(#line)" stroke-width="6"/>
-
-    <rect x="42" y="36" width="1196" height="648" rx="28" fill="#090E13" stroke="#202A35" stroke-width="2" filter="url(#shadow)"/>
-    <rect x="70" y="64" width="1140" height="592" rx="20" fill="#0B1117" stroke="#1B2530" stroke-width="2"/>
-    ${premiumFrame}
-
-    <text x="100" y="118" font-size="20" font-weight="900" fill="#8EA0B5" font-family="Segoe UI, Arial, sans-serif">TRADE</text>
-    <text x="100" y="152" font-size="34" font-weight="950" fill="#F8E7B0" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.idLabel)}</text>
-    <text x="640" y="137" text-anchor="middle" font-size="${symbolFont}" font-weight="950" fill="#FFFFFF" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.symbol)}</text>
-    <text x="1180" y="118" text-anchor="end" font-size="20" font-weight="900" fill="#8EA0B5" font-family="Segoe UI, Arial, sans-serif">MARKET</text>
-    <text x="1180" y="152" text-anchor="end" font-size="32" font-weight="950" fill="#F8E7B0" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.marketLabel)}</text>
-    ${premiumBadge}
-
-    <g transform="translate(96 196)">
-      <rect x="0" y="0" width="336" height="292" rx="22" fill="url(#sideGrad)" stroke="${sideAccent}" stroke-width="4"/>
-      <circle cx="168" cy="104" r="92" fill="${sideAccent}" opacity="0.10" filter="url(#glow)"/>
-      <g transform="translate(56 28)">${sideArrow}</g>
-      <rect x="20" y="188" width="296" height="86" rx="16" fill="#071017" opacity="0.82" stroke="${sideAccent}" stroke-opacity="0.34"/>
-      <text x="168" y="230" text-anchor="middle" font-size="38" font-weight="950" fill="${sideAccent}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.side)}</text>
-      <text x="168" y="258" text-anchor="middle" font-size="16" font-weight="900" fill="#D6DEE8" font-family="Segoe UI, Arial, sans-serif">${isLong ? 'BUY PRESSURE' : isShort ? 'SELL PRESSURE' : 'SIGNAL'}</text>
-    </g>
-
-    <g transform="translate(474 196)">
-      <rect x="0" y="0" width="332" height="292" rx="22" fill="#0D141C" stroke="#263241" stroke-width="2"/>
-      <text x="32" y="48" font-size="18" font-weight="900" fill="#8EA0B5" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(priceLabel).toUpperCase()}</text>
-      <text x="32" y="96" font-size="${priceFont}" font-weight="950" fill="#FFFFFF" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(priceText)}</text>
-      <path d="M32 124 H300" stroke="#243140" stroke-width="2"/>
-      <text x="32" y="168" font-size="24" font-weight="950" fill="#00D18F" font-family="Segoe UI, Arial, sans-serif">TP ${escapeSvg(card.takeProfitPct ?? '--')}</text>
-      <text x="190" y="168" font-size="24" font-weight="950" fill="#FF365C" font-family="Segoe UI, Arial, sans-serif">SL ${escapeSvg(card.stopLossPct ?? '--')}</text>
-      <path d="M32 194 H300" stroke="#243140" stroke-width="2"/>
-      <text x="32" y="234" font-size="20" font-weight="900" fill="#8EA0B5" font-family="Segoe UI, Arial, sans-serif">Duration</text>
-      <text x="292" y="234" text-anchor="end" font-size="28" font-weight="950" fill="#F8E7B0" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.duration)}</text>
-      <text x="32" y="272" font-size="20" font-weight="900" fill="#8EA0B5" font-family="Segoe UI, Arial, sans-serif">PnL</text>
-      <text x="292" y="272" text-anchor="end" font-size="28" font-weight="950" fill="${resultAccent}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(pnlText)}</text>
-    </g>
-
-    <g transform="translate(848 196)">
-      <rect x="0" y="0" width="336" height="292" rx="22" fill="url(#resultGrad)" stroke="${resultAccent}" stroke-width="4"/>
-      <circle cx="168" cy="96" r="86" fill="${resultAccent}" opacity="0.10" filter="url(#glow)"/>
-      <g transform="translate(56 16)">${resultMark}</g>
-      <rect x="20" y="188" width="296" height="86" rx="16" fill="#071017" opacity="0.82" stroke="${resultAccent}" stroke-opacity="0.34"/>
-      <text x="168" y="226" text-anchor="middle" font-size="38" font-weight="950" fill="${resultAccent}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(statusText)}</text>
-      <text x="168" y="260" text-anchor="middle" font-size="${Math.min(pnlFont, 30)}" font-weight="950" fill="${resultAccent}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(usdtText ?? pnlText)}</text>
-    </g>
-
-    <g transform="translate(96 526)">
-      <rect x="0" y="0" width="1088" height="72" rx="18" fill="#0D141C" stroke="#263241" stroke-width="2"/>
-      <text x="34" y="31" font-size="18" font-weight="900" fill="#8EA0B5" font-family="Segoe UI, Arial, sans-serif">Coin</text>
-      <text x="34" y="58" font-size="24" font-weight="950" fill="#FFFFFF" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.symbol)}</text>
-      <text x="289" y="31" font-size="18" font-weight="900" fill="#8EA0B5" font-family="Segoe UI, Arial, sans-serif">Market</text>
-      <text x="289" y="58" font-size="24" font-weight="950" fill="#FFFFFF" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.marketLabel)}</text>
-      <text x="544" y="31" font-size="18" font-weight="900" fill="#8EA0B5" font-family="Segoe UI, Arial, sans-serif">Side</text>
-      <text x="544" y="58" font-size="24" font-weight="950" fill="${sideAccent}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.side)}</text>
-      <text x="799" y="31" font-size="18" font-weight="900" fill="#8EA0B5" font-family="Segoe UI, Arial, sans-serif">Status</text>
-      <text x="799" y="58" font-size="24" font-weight="950" fill="${resultAccent}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(statusText)}</text>
-      <text x="974" y="31" font-size="18" font-weight="900" fill="#8EA0B5" font-family="Segoe UI, Arial, sans-serif">24h Net PnL</text>
-      <text x="974" y="58" font-size="24" font-weight="950" fill="${netPnlText.startsWith('-') ? '#FF365C' : '#00D18F'}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(netPnlText)}</text>
-    </g>
-
-    <text x="640" y="640" text-anchor="middle" font-size="24" font-weight="950" fill="#F8E7B0" font-family="Segoe UI, Arial, sans-serif">Auto Trading System By Muslim Alramadhan</text>
-  </svg>`;
-  return sharp(Buffer.from(svg)).png().toBuffer();
-  }
-
-  const width = 1280;
-  const height = 720;
-  const statusText = card.statusLabel === 'ENTRY' ? 'ENTRY' : card.statusLabel;
-  {
-    const imageWidth = 1280;
-    const imageHeight = 640;
-    const pnlText = card.pnlUsdt ?? card.pnl ?? '--';
-    const isLong = card.side === 'LONG';
-    const isShort = card.side === 'SHORT';
-    const sideAccent = isLong ? '#17d982' : isShort ? '#ff6a38' : '#61a8ff';
-    const sideDeep = isLong ? '#031a10' : isShort ? '#241007' : '#071828';
-    const resultAccent = level === 'win' ? '#17d982' : level === 'loss' ? '#ff3655' : '#61a8ff';
-    const resultDeep = level === 'win' ? '#031a10' : level === 'loss' ? '#26070e' : '#071828';
-    const marketText = card.marketLabel || '--';
-    const symbolFont = card.symbol.length > 12 ? 54 : card.symbol.length > 9 ? 62 : 72;
-    const sideWord = escapeSvg(card.side);
-    const sideGlyph = isLong
-      ? `<path d="M168 44 L286 238 H218 V312 H118 V238 H50 Z" fill="${sideAccent}"/>
-         <path d="M168 44 L286 238 H218 V312 H118 V238 H50 Z" fill="none" stroke="#9cffd0" stroke-opacity="0.28" stroke-width="8"/>`
-      : isShort
-        ? `<path d="M168 312 L50 118 H118 V44 H218 V118 H286 Z" fill="${sideAccent}"/>
-           <path d="M168 312 L50 118 H118 V44 H218 V118 H286 Z" fill="none" stroke="#ffc0a8" stroke-opacity="0.25" stroke-width="8"/>`
-        : `<circle cx="168" cy="178" r="98" fill="none" stroke="${sideAccent}" stroke-width="20"/>
-           <path d="M168 98 V190 L224 222" fill="none" stroke="${sideAccent}" stroke-width="18" stroke-linecap="round" stroke-linejoin="round"/>`;
-    const resultGlyph = level === 'win'
-      ? `<path d="M78 196 L136 254 L270 92" fill="none" stroke="${resultAccent}" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>`
-      : level === 'loss'
-        ? `<path d="M88 86 L260 258 M260 86 L88 258" fill="none" stroke="${resultAccent}" stroke-width="38" stroke-linecap="round"/>`
-        : `<circle cx="174" cy="172" r="104" fill="none" stroke="${resultAccent}" stroke-width="22"/>
-           <path d="M174 94 V182 L236 218" fill="none" stroke="${resultAccent}" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>`;
-    const svg = `
-  <svg width="${imageWidth}" height="${imageHeight}" viewBox="0 0 ${imageWidth} ${imageHeight}" xmlns="http://www.w3.org/2000/svg">
-    <defs>
-      <linearGradient id="canvas" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#020407"/>
-        <stop offset="45%" stop-color="#06100f"/>
-        <stop offset="100%" stop-color="#10131a"/>
-      </linearGradient>
-      <linearGradient id="gold" x1="0" y1="0" x2="1" y2="0">
-        <stop offset="0%" stop-color="#6b4918"/>
-        <stop offset="50%" stop-color="#f2c66b"/>
-        <stop offset="100%" stop-color="#6b4918"/>
-      </linearGradient>
-      <linearGradient id="sideBox" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="${sideAccent}" stop-opacity="0.32"/>
-        <stop offset="56%" stop-color="${sideDeep}"/>
-        <stop offset="100%" stop-color="#07100c"/>
-      </linearGradient>
-      <linearGradient id="resultBox" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="${resultAccent}" stop-opacity="0.28"/>
-        <stop offset="56%" stop-color="${resultDeep}"/>
-        <stop offset="100%" stop-color="#0b0b0f"/>
-      </linearGradient>
-      <radialGradient id="glow" cx="50%" cy="44%" r="60%">
-        <stop offset="0%" stop-color="#24372e" stop-opacity="0.45"/>
-        <stop offset="100%" stop-color="#020407" stop-opacity="0"/>
-      </radialGradient>
-      <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
-        <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#000000" flood-opacity="0.75"/>
-      </filter>
-      <filter id="neon">
-        <feGaussianBlur stdDeviation="7" result="blur"/>
-        <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
-      </filter>
-    </defs>
-
-    <rect width="${imageWidth}" height="${imageHeight}" fill="url(#canvas)"/>
-    <rect width="${imageWidth}" height="${imageHeight}" fill="url(#glow)"/>
-
-    <rect x="36" y="30" width="1208" height="580" rx="30" fill="#030909" stroke="url(#gold)" stroke-width="4" filter="url(#shadow)"/>
-    <rect x="58" y="52" width="1164" height="536" rx="22" fill="none" stroke="#253320" stroke-width="2"/>
-    <path d="M74 102 C98 102 108 90 108 68 M1206 102 C1182 102 1172 90 1172 68 M74 538 C98 538 108 550 108 572 M1206 538 C1182 538 1172 550 1172 572" stroke="#d5aa58" stroke-width="3" fill="none"/>
-
-    <rect x="88" y="78" width="208" height="76" rx="18" fill="#0e1111" stroke="#9b7434" stroke-width="2"/>
-    <circle cx="118" cy="116" r="21" fill="#1a1710" stroke="#f2c66b" stroke-width="3"/>
-    <path d="M118 100 L124 112 L137 113 L127 122 L130 136 L118 128 L106 136 L109 122 L99 113 L112 112 Z" fill="#f2c66b"/>
-    <text x="154" y="111" font-size="20" font-weight="950" fill="#e2c174" font-family="Segoe UI, Arial, sans-serif">TRADE</text>
-    <text x="154" y="141" font-size="25" font-weight="950" fill="#fff0c4" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.idLabel)}</text>
-
-    <text x="640" y="112" text-anchor="middle" font-size="${symbolFont}" font-weight="950" fill="#f2c66b" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.symbol)}</text>
-    <path d="M500 148 H582 M698 148 H780" stroke="url(#gold)" stroke-width="3" stroke-linecap="round"/>
-    <rect x="594" y="132" width="92" height="32" rx="3" fill="#0e1111" stroke="#9b7434" stroke-width="2" transform="skewX(-22)"/>
-    <text x="640" y="157" text-anchor="middle" font-size="22" font-weight="950" fill="#e2c174" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(marketText)}</text>
-
-    <g transform="translate(92 190)">
-      <rect x="0" y="0" width="354" height="300" rx="18" fill="url(#sideBox)" stroke="${sideAccent}" stroke-width="3"/>
-      <rect x="18" y="18" width="318" height="210" rx="14" fill="#07110e" opacity="0.64"/>
-      <circle cx="177" cy="126" r="104" fill="${sideAccent}" opacity="0.12" filter="url(#neon)"/>
-      <g transform="translate(9 14) scale(0.95)">${sideGlyph}</g>
-      <text x="177" y="268" text-anchor="middle" font-size="54" font-weight="950" fill="${sideAccent}" font-family="Segoe UI, Arial, sans-serif">${sideWord}</text>
-    </g>
-
-    <g transform="translate(488 210)">
-      <rect x="0" y="0" width="304" height="260" rx="18" fill="#0a0d10" stroke="#3a2d1b" stroke-width="2"/>
-      <path d="M36 67 H268 M36 128 H268 M36 189 H268" stroke="#28323a" stroke-width="2"/>
-      <circle cx="46" cy="40" r="14" fill="#101c14" stroke="#d7b669"/>
-      <text x="80" y="49" font-size="24" font-weight="950" fill="#e2c174" font-family="Segoe UI, Arial, sans-serif">TP:</text>
-      <text x="184" y="49" font-size="25" font-weight="950" fill="#17d982" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.takeProfitPct ?? '--')}</text>
-      <circle cx="46" cy="101" r="14" fill="#251014" stroke="#d7b669"/>
-      <text x="80" y="110" font-size="24" font-weight="950" fill="#e2c174" font-family="Segoe UI, Arial, sans-serif">SL:</text>
-      <text x="184" y="110" font-size="25" font-weight="950" fill="#ff3655" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.stopLossPct ?? '--')}</text>
-      <circle cx="46" cy="162" r="14" fill="#13181d" stroke="#d7b669"/>
-      <text x="80" y="171" font-size="24" font-weight="950" fill="#e2c174" font-family="Segoe UI, Arial, sans-serif">Duration:</text>
-      <text x="214" y="171" font-size="25" font-weight="950" fill="#f4e6bd" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.duration)}</text>
-      <circle cx="46" cy="223" r="14" fill="#13181d" stroke="#d7b669"/>
-      <text x="80" y="232" font-size="24" font-weight="950" fill="#e2c174" font-family="Segoe UI, Arial, sans-serif">PnL:</text>
-      <text x="184" y="232" font-size="25" font-weight="950" fill="${resultAccent}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(pnlText)}</text>
-    </g>
-
-    <g transform="translate(836 190)">
-      <rect x="0" y="0" width="354" height="300" rx="18" fill="url(#resultBox)" stroke="${resultAccent}" stroke-width="3"/>
-      <rect x="18" y="18" width="318" height="210" rx="14" fill="#0b0d11" opacity="0.62"/>
-      <circle cx="177" cy="124" r="106" fill="${resultAccent}" opacity="0.10" filter="url(#neon)"/>
-      <g transform="translate(18 18) scale(0.92)">${resultGlyph}</g>
-      <text x="177" y="214" text-anchor="middle" font-size="50" font-weight="950" fill="${resultAccent}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(statusText)}</text>
-      <rect x="74" y="232" width="206" height="52" rx="9" fill="#12090c" stroke="${resultAccent}" stroke-width="2"/>
-      <text x="177" y="270" text-anchor="middle" font-size="36" font-weight="950" fill="${resultAccent}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(pnlText)}</text>
-    </g>
-
-    <rect x="148" y="526" width="984" height="46" rx="12" fill="#0c0f10" stroke="#9b7434" stroke-width="2"/>
-    <circle cx="306" cy="549" r="17" fill="#20190e" stroke="#d7b669" stroke-width="2"/>
-    <path d="M306 536 L311 546 L322 547 L314 554 L317 565 L306 559 L295 565 L298 554 L290 547 L301 546 Z" fill="#d7b669"/>
-    <text x="640" y="558" text-anchor="middle" font-size="23" font-weight="950" fill="#e2c174" font-family="Segoe UI, Arial, sans-serif">Auto Trading System By Muslim Alramadhan</text>
-  </svg>`;
-    return sharp(Buffer.from(svg)).png().toBuffer();
-  }
-  {
-    const imageWidth = 1280;
-    const imageHeight = 700;
-    const pnlText = card.pnlUsdt ?? card.pnl ?? '--';
-    const sideAccent = card.side === 'LONG' ? '#16d477' : card.side === 'SHORT' ? '#ff5b35' : '#5fa8ff';
-    const sidePanel = card.side === 'LONG' ? '#082817' : card.side === 'SHORT' ? '#2a1209' : '#0b1d31';
-    const resultAccent = level === 'win' ? '#16d477' : level === 'loss' ? '#ff334d' : '#5fa8ff';
-    const resultPanel = level === 'win' ? '#082817' : level === 'loss' ? '#29070d' : '#0b1d31';
-    const marketText = card.marketLabel || '--';
-    const sideIcon = card.side === 'LONG'
-      ? `<g opacity="0.98">
-           <path d="M96 78 C62 48 50 18 58 8 C92 24 118 48 139 80 C161 66 199 66 221 80 C242 48 268 24 302 8 C310 18 298 48 264 78 C278 101 274 137 248 166 L216 204 H144 L112 166 C86 137 82 101 96 78 Z" fill="${sideAccent}"/>
-           <path d="M134 111 L179 170 L224 111 Z" fill="#042015" opacity="0.42"/>
-           <circle cx="142" cy="112" r="8" fill="#04110c"/><circle cx="218" cy="112" r="8" fill="#04110c"/>
-           <path d="M151 151 C166 162 194 162 209 151" stroke="#04110c" stroke-width="8" stroke-linecap="round" fill="none"/>
-         </g>`
-      : card.side === 'SHORT'
-        ? `<g opacity="0.98">
-             <path d="M94 72 L180 28 L266 72 L286 150 L226 222 H134 L74 150 Z" fill="${sideAccent}"/>
-             <path d="M90 72 L50 42 L60 108 Z M270 72 L310 42 L300 108 Z" fill="${sideAccent}" opacity="0.82"/>
-             <path d="M130 126 H156 L143 146 Z M204 126 H230 L217 146 Z" fill="#190805"/>
-             <path d="M148 178 C166 165 194 165 212 178" stroke="#190805" stroke-width="9" stroke-linecap="round" fill="none"/>
-           </g>`
-        : `<circle cx="180" cy="126" r="86" fill="none" stroke="${sideAccent}" stroke-width="24"/><path d="M180 66 V130 L224 162" stroke="${sideAccent}" stroke-width="20" stroke-linecap="round" fill="none"/>`;
-    const resultIcon = level === 'win'
-      ? `<path d="M78 150 L132 204 L252 70" fill="none" stroke="${resultAccent}" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>`
-      : level === 'loss'
-        ? `<g opacity="0.98">
-             <path d="M74 70 L150 28 L226 70 L244 142 L192 204 H108 L56 142 Z" fill="${resultAccent}"/>
-             <path d="M72 70 L38 44 L48 102 Z M228 70 L262 44 L252 102 Z" fill="${resultAccent}" opacity="0.82"/>
-             <path d="M106 116 H130 L118 135 Z M170 116 H194 L182 135 Z" fill="#1a0509"/>
-             <path d="M120 166 C136 154 164 154 180 166" stroke="#1a0509" stroke-width="8" stroke-linecap="round" fill="none"/>
-           </g>`
-        : `<circle cx="150" cy="120" r="84" fill="none" stroke="${resultAccent}" stroke-width="22"/><path d="M150 62 V128 L196 158" stroke="${resultAccent}" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`;
-    const svg = `
-  <svg width="${imageWidth}" height="${imageHeight}" viewBox="0 0 ${imageWidth} ${imageHeight}" xmlns="http://www.w3.org/2000/svg">
-    <defs>
-      <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#060b10"/>
-        <stop offset="55%" stop-color="#020807"/>
-        <stop offset="100%" stop-color="#10161d"/>
-      </linearGradient>
-      <linearGradient id="gold" x1="0" y1="0" x2="1" y2="0">
-        <stop offset="0%" stop-color="#6d4d1d"/>
-        <stop offset="48%" stop-color="#f0c76c"/>
-        <stop offset="100%" stop-color="#6d4d1d"/>
-      </linearGradient>
-      <linearGradient id="sidePanel" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="${sideAccent}" stop-opacity="0.24"/>
-        <stop offset="100%" stop-color="${sidePanel}" stop-opacity="1"/>
-      </linearGradient>
-      <linearGradient id="resultPanel" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="${resultAccent}" stop-opacity="0.25"/>
-        <stop offset="100%" stop-color="${resultPanel}" stop-opacity="1"/>
-      </linearGradient>
-      <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
-        <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#000" flood-opacity="0.72"/>
-      </filter>
-      <filter id="softGlow">
-        <feGaussianBlur stdDeviation="10" result="blur"/>
-        <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
-      </filter>
-    </defs>
-    <rect width="${imageWidth}" height="${imageHeight}" fill="url(#bg)"/>
-    <rect x="34" y="32" width="1212" height="636" rx="30" fill="#030b0b" stroke="url(#gold)" stroke-width="4" filter="url(#shadow)"/>
-    <rect x="54" y="52" width="1172" height="596" rx="24" fill="none" stroke="#27331f" stroke-width="2"/>
-    <path d="M74 106 C96 106 106 94 106 74 M1174 106 C1152 106 1142 94 1142 74 M74 594 C96 594 106 606 106 626 M1174 594 C1152 594 1142 606 1142 626" stroke="#d1a85a" stroke-width="3" fill="none"/>
-    <path d="M56 170 H78 M56 226 H78 M56 282 H78 M56 338 H78 M56 394 H78 M56 450 H78 M56 506 H78 M1202 170 H1224 M1202 226 H1224 M1202 282 H1224 M1202 338 H1224 M1202 394 H1224 M1202 450 H1224 M1202 506 H1224" stroke="#72511f" stroke-width="3" stroke-linecap="round"/>
-
-    <rect x="86" y="74" width="220" height="78" rx="18" fill="#111313" stroke="#9b7737" stroke-width="2"/>
-    <circle cx="116" cy="113" r="22" fill="#1b1b16" stroke="#f0c76c" stroke-width="3"/>
-    <path d="M116 96 L122 108 L135 109 L125 118 L128 132 L116 124 L104 132 L107 118 L97 109 L110 108 Z" fill="#f0c76c"/>
-    <text x="154" y="108" font-size="21" font-weight="950" fill="#dec073" font-family="Segoe UI, Arial, sans-serif">TRADE</text>
-    <text x="154" y="138" font-size="26" font-weight="950" fill="#fff0bd" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.idLabel)}</text>
-
-    <text x="640" y="118" text-anchor="middle" font-size="66" font-weight="950" fill="#f0c76c" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.symbol)}</text>
-    <path d="M506 154 H586 M694 154 H774" stroke="url(#gold)" stroke-width="3" stroke-linecap="round"/>
-    <path d="M594 154 L612 140 H668 L686 154 L668 168 H612 Z" fill="#10100d" stroke="#a27b35" stroke-width="3"/>
-    <text x="640" y="163" text-anchor="middle" font-size="24" font-weight="950" fill="#dec073" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(marketText)}</text>
-
-    <rect x="92" y="194" width="360" height="344" rx="22" fill="url(#sidePanel)" stroke="${sideAccent}" stroke-width="3"/>
-    <rect x="112" y="214" width="320" height="260" rx="16" fill="#06100d" opacity="0.62"/>
-    <circle cx="272" cy="344" r="104" fill="${sideAccent}" opacity="0.13" filter="url(#softGlow)"/>
-    <g transform="translate(92, 224) scale(0.9)">${sideIcon}</g>
-    <text x="272" y="502" text-anchor="middle" font-size="58" font-weight="950" fill="${sideAccent}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.side)}</text>
-
-    <rect x="490" y="220" width="326" height="296" rx="20" fill="#0a0f13" stroke="#352b1b" stroke-width="2"/>
-    <path d="M526 294 H782 M526 358 H782 M526 422 H782" stroke="#26313a" stroke-width="2"/>
-    <circle cx="536" cy="262" r="15" fill="#142015" stroke="#d7b667"/>
-    <text x="566" y="271" font-size="24" font-weight="950" fill="#dec073" font-family="Segoe UI, Arial, sans-serif">TP:</text>
-    <text x="672" y="271" font-size="25" font-weight="950" fill="#16d477" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.takeProfitPct ?? '--')}</text>
-    <circle cx="536" cy="326" r="15" fill="#261013" stroke="#d7b667"/>
-    <text x="566" y="335" font-size="24" font-weight="950" fill="#dec073" font-family="Segoe UI, Arial, sans-serif">SL:</text>
-    <text x="672" y="335" font-size="25" font-weight="950" fill="#ff334d" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.stopLossPct ?? '--')}</text>
-    <circle cx="536" cy="390" r="15" fill="#14191f" stroke="#d7b667"/>
-    <text x="566" y="399" font-size="24" font-weight="950" fill="#dec073" font-family="Segoe UI, Arial, sans-serif">Duration:</text>
-    <text x="704" y="399" font-size="25" font-weight="950" fill="#f6e8bd" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.duration)}</text>
-    <circle cx="536" cy="454" r="15" fill="#14191f" stroke="#d7b667"/>
-    <text x="566" y="463" font-size="24" font-weight="950" fill="#dec073" font-family="Segoe UI, Arial, sans-serif">PnL:</text>
-    <text x="672" y="463" font-size="25" font-weight="950" fill="${resultAccent}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(pnlText)}</text>
-
-    <rect x="854" y="194" width="360" height="344" rx="22" fill="url(#resultPanel)" stroke="${resultAccent}" stroke-width="3"/>
-    <rect x="874" y="214" width="320" height="260" rx="16" fill="#0a0c10" opacity="0.58"/>
-    <g transform="translate(884, 226) scale(0.95)">${resultIcon}</g>
-    <text x="1034" y="410" text-anchor="middle" font-size="52" font-weight="950" fill="${resultAccent}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(statusText)}</text>
-    <rect x="922" y="430" width="224" height="64" rx="10" fill="#170a0d" stroke="${resultAccent}" stroke-width="2" opacity="0.98"/>
-    <text x="1034" y="476" text-anchor="middle" font-size="42" font-weight="950" fill="${resultAccent}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(pnlText)}</text>
-
-    <rect x="146" y="588" width="988" height="54" rx="14" fill="#0d1011" stroke="#a27b35" stroke-width="2"/>
-    <circle cx="306" cy="615" r="18" fill="#211b10" stroke="#d7b667" stroke-width="2"/>
-    <path d="M306 602 L311 611 L321 612 L313 619 L316 629 L306 623 L296 629 L299 619 L291 612 L301 611 Z" fill="#d7b667"/>
-    <text x="640" y="626" text-anchor="middle" font-size="24" font-weight="950" fill="#dec073" font-family="Segoe UI, Arial, sans-serif">Auto Trading System By Muslim Alramadhan</text>
-  </svg>`;
-    return sharp(Buffer.from(svg)).png().toBuffer();
-  }
-  {
-    const pnlText = card.pnlUsdt ?? card.pnl ?? '--';
-    const isLong = card.side === 'LONG';
-    const sideAccent = isLong ? '#16d477' : card.side === 'SHORT' ? '#ff5f2e' : '#5fa8ff';
-    const sideGlow = isLong ? '#0c9f5b' : card.side === 'SHORT' ? '#cf381f' : '#2f6cbd';
-    const sidePanel = isLong ? '#062116' : card.side === 'SHORT' ? '#251006' : '#081829';
-    const resultAccent = level === 'win' ? '#16d477' : level === 'loss' ? '#f03848' : '#5fa8ff';
-    const resultPanel = level === 'win' ? '#062116' : level === 'loss' ? '#2a0910' : '#081829';
-    const resultLabel = level === 'win' ? 'PROFIT' : level === 'loss' ? 'RISK' : 'LIVE';
-    const marketText = card.marketLabel || '--';
-    const tpText = card.takeProfitPct ?? '--';
-    const slText = card.stopLossPct ?? '--';
-    const sideAnimal = isLong
-      ? `<path d="M86 78 C48 48 36 20 42 6 C78 22 104 44 128 78 C148 68 180 68 200 78 C224 44 250 22 286 6 C292 20 280 48 242 78 C260 104 258 140 230 172 L204 204 H124 L98 172 C70 140 68 104 86 78 Z" fill="${sideAccent}" opacity="0.96"/>
-         <path d="M126 122 L164 174 L202 122 Z" fill="#0a1a12" opacity="0.42"/>
-         <circle cx="130" cy="110" r="8" fill="#03100b"/><circle cx="198" cy="110" r="8" fill="#03100b"/>
-         <path d="M138 154 C154 164 174 164 190 154" stroke="#03100b" stroke-width="8" stroke-linecap="round" fill="none"/>`
-      : card.side === 'SHORT'
-        ? `<path d="M88 52 L164 18 L240 52 L258 132 L206 206 H122 L70 132 Z" fill="${sideAccent}" opacity="0.96"/>
-           <path d="M82 52 L48 24 L58 90 Z M246 52 L280 24 L270 90 Z" fill="${sideAccent}" opacity="0.82"/>
-           <path d="M118 112 H146 L132 134 Z M182 112 H210 L196 134 Z" fill="#170805"/>
-           <path d="M132 164 C152 150 176 150 196 164" stroke="#170805" stroke-width="9" stroke-linecap="round" fill="none"/>`
-        : `<circle cx="164" cy="112" r="84" fill="none" stroke="${sideAccent}" stroke-width="24"/>
-           <path d="M164 58 V122 L208 154" stroke="${sideAccent}" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`;
-    const resultAnimal = level === 'win'
-      ? `<path d="M66 156 L124 214 L246 74" fill="none" stroke="${resultAccent}" stroke-width="32" stroke-linecap="round" stroke-linejoin="round"/>
-         <circle cx="156" cy="138" r="120" fill="none" stroke="${resultAccent}" stroke-width="10" opacity="0.25"/>`
-      : level === 'loss'
-        ? `<path d="M88 52 L164 18 L240 52 L258 132 L206 206 H122 L70 132 Z" fill="${resultAccent}" opacity="0.96"/>
-           <path d="M82 52 L48 24 L58 90 Z M246 52 L280 24 L270 90 Z" fill="${resultAccent}" opacity="0.82"/>
-           <path d="M118 112 H146 L132 134 Z M182 112 H210 L196 134 Z" fill="#17060a"/>
-           <path d="M130 166 C152 150 176 150 198 166" stroke="#17060a" stroke-width="9" stroke-linecap="round" fill="none"/>`
-        : `<circle cx="164" cy="118" r="102" fill="none" stroke="${resultAccent}" stroke-width="18" opacity="0.9"/>
-           <path d="M164 54 V128 L216 164" stroke="${resultAccent}" stroke-width="20" stroke-linecap="round" stroke-linejoin="round" fill="none"/>`;
-    const svg = `
-  <svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">
-    <defs>
-      <linearGradient id="canvas" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#020509"/>
-        <stop offset="48%" stop-color="#071018"/>
-        <stop offset="100%" stop-color="#0d141c"/>
-      </linearGradient>
-      <linearGradient id="gold" x1="0" y1="0" x2="1" y2="0">
-        <stop offset="0%" stop-color="#5d4017"/>
-        <stop offset="45%" stop-color="#f0c66f"/>
-        <stop offset="100%" stop-color="#5d4017"/>
-      </linearGradient>
-      <radialGradient id="centerGlow" cx="50%" cy="46%" r="58%">
-        <stop offset="0%" stop-color="#243140" stop-opacity="0.46"/>
-        <stop offset="100%" stop-color="#020509" stop-opacity="0"/>
-      </radialGradient>
-      <linearGradient id="sideWash" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="${sideGlow}" stop-opacity="0.58"/>
-        <stop offset="100%" stop-color="${sidePanel}" stop-opacity="1"/>
-      </linearGradient>
-      <linearGradient id="resultWash" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="${resultAccent}" stop-opacity="0.36"/>
-        <stop offset="100%" stop-color="${resultPanel}" stop-opacity="1"/>
-      </linearGradient>
-      <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
-        <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#000000" flood-opacity="0.7"/>
-      </filter>
-      <filter id="glow">
-        <feGaussianBlur stdDeviation="9" result="blur"/>
-        <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
-      </filter>
-    </defs>
-    <rect width="${width}" height="${height}" fill="url(#canvas)"/>
-    <rect width="${width}" height="${height}" fill="url(#centerGlow)"/>
-
-    <rect x="34" y="34" width="1212" height="652" rx="30" fill="#050a0f" stroke="url(#gold)" stroke-width="4" filter="url(#shadow)"/>
-    <rect x="54" y="54" width="1172" height="612" rx="22" fill="none" stroke="#2c2415" stroke-width="2"/>
-    <path d="M56 100 C72 100 78 92 78 78 M1202 100 C1186 100 1180 92 1180 78 M56 620 C72 620 78 628 78 642 M1202 620 C1186 620 1180 628 1180 642" stroke="#d5aa55" stroke-width="3" fill="none"/>
-    <path d="M52 174 H72 M52 230 H72 M52 286 H72 M52 342 H72 M52 398 H72 M52 454 H72 M52 510 H72 M1208 174 H1228 M1208 230 H1228 M1208 286 H1228 M1208 342 H1228 M1208 398 H1228 M1208 454 H1228 M1208 510 H1228" stroke="#5d4017" stroke-width="3" stroke-linecap="round"/>
-
-    <rect x="78" y="72" width="218" height="78" rx="18" fill="#101313" stroke="#8b682b" stroke-width="2"/>
-    <circle cx="108" cy="111" r="20" fill="#1b1c18" stroke="#e4b866" stroke-width="2"/>
-    <path d="M108 95 L113 106 L125 107 L116 115 L119 127 L108 120 L97 127 L100 115 L91 107 L103 106 Z" fill="#e4b866"/>
-    <text x="142" y="104" font-size="18" font-weight="950" fill="#d8bd77" font-family="Segoe UI, Arial, sans-serif">TRADE</text>
-    <text x="142" y="134" font-size="24" font-weight="950" fill="#fff2bf" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.idLabel)}</text>
-
-    <text x="640" y="116" text-anchor="middle" font-size="68" font-weight="950" fill="#f0c66f" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.symbol)}</text>
-    <path d="M452 146 H560 M720 146 H828" stroke="url(#gold)" stroke-width="3" stroke-linecap="round"/>
-    <path d="M590 146 L604 136 H676 L690 146 L676 156 H604 Z" fill="#111613" stroke="#8b682b" stroke-width="2"/>
-    <text x="640" y="156" text-anchor="middle" font-size="23" font-weight="950" fill="#d8bd77" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(marketText)}</text>
-
-    <rect x="82" y="194" width="356" height="342" rx="22" fill="url(#sideWash)" stroke="${sideAccent}" stroke-width="3"/>
-    <rect x="100" y="212" width="320" height="306" rx="18" fill="#06100d" opacity="0.46"/>
-    <circle cx="260" cy="338" r="118" fill="${sideAccent}" opacity="0.15" filter="url(#glow)"/>
-    <g transform="translate(102, 218) scale(0.96)">${sideAnimal}</g>
-    <text x="260" y="498" text-anchor="middle" font-size="60" font-weight="950" fill="${sideAccent}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.side)}</text>
-
-    <rect x="478" y="218" width="324" height="294" rx="22" fill="#090f14" stroke="#332918" stroke-width="2"/>
-    <path d="M512 292 H768 M512 356 H768 M512 420 H768" stroke="#1d2731" stroke-width="2"/>
-    <circle cx="524" cy="260" r="15" fill="#16251c" stroke="#d8bd77"/>
-    <text x="552" y="268" font-size="24" font-weight="900" fill="#d8bd77" font-family="Segoe UI, Arial, sans-serif">TP:</text>
-    <text x="660" y="268" font-size="25" font-weight="950" fill="#16d477" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(tpText)}</text>
-    <circle cx="524" cy="324" r="15" fill="#251015" stroke="#d8bd77"/>
-    <text x="552" y="332" font-size="24" font-weight="900" fill="#d8bd77" font-family="Segoe UI, Arial, sans-serif">SL:</text>
-    <text x="660" y="332" font-size="25" font-weight="950" fill="#f03848" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(slText)}</text>
-    <circle cx="524" cy="388" r="15" fill="#171b21" stroke="#d8bd77"/>
-    <text x="552" y="396" font-size="24" font-weight="900" fill="#d8bd77" font-family="Segoe UI, Arial, sans-serif">DURATION:</text>
-    <text x="706" y="396" font-size="25" font-weight="950" fill="#f8ecd2" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.duration)}</text>
-    <circle cx="524" cy="452" r="15" fill="#171b21" stroke="#d8bd77"/>
-    <text x="552" y="460" font-size="24" font-weight="900" fill="#d8bd77" font-family="Segoe UI, Arial, sans-serif">PnL:</text>
-    <text x="660" y="460" font-size="25" font-weight="950" fill="${resultAccent}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(pnlText)}</text>
-
-    <rect x="842" y="194" width="356" height="342" rx="22" fill="url(#resultWash)" stroke="${resultAccent}" stroke-width="3"/>
-    <rect x="860" y="212" width="320" height="306" rx="18" fill="#0b0d11" opacity="0.42"/>
-    <text x="1020" y="254" text-anchor="middle" font-size="23" font-weight="950" fill="#d8bd77" font-family="Segoe UI, Arial, sans-serif">${resultLabel}</text>
-    <g transform="translate(862, 238) scale(0.96)">${resultAnimal}</g>
-    <text x="1020" y="432" text-anchor="middle" font-size="62" font-weight="950" fill="${resultAccent}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(statusText)}</text>
-    <text x="1020" y="492" text-anchor="middle" font-size="50" font-weight="950" fill="${resultAccent}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(pnlText)}</text>
-
-    <rect x="134" y="584" width="1012" height="54" rx="17" fill="#0c1012" stroke="#8b682b" stroke-width="2"/>
-    <circle cx="298" cy="611" r="18" fill="#201b10" stroke="#d8bd77"/>
-    <path d="M298 598 L302 607 L312 608 L304 615 L307 625 L298 619 L289 625 L292 615 L284 608 L294 607 Z" fill="#d8bd77"/>
-    <text x="640" y="622" text-anchor="middle" font-size="23" font-weight="950" fill="#d8bd77" font-family="Segoe UI, Arial, sans-serif">Auto Trading System By Muslim Alramadhan</text>
-  </svg>`;
-    return sharp(Buffer.from(svg)).png().toBuffer();
-  }
-  const pnlText = card.pnlUsdt ?? card.pnl ?? '';
-  const isLong = card.side === 'LONG';
-  const sideAccent = isLong ? '#22d37f' : card.side === 'SHORT' ? '#f97316' : '#58aefe';
-  const sideDark = isLong ? '#06291d' : card.side === 'SHORT' ? '#301707' : '#10263f';
-  const resultAccent = level === 'win' ? '#22d37f' : level === 'loss' ? '#ef334f' : '#58aefe';
-  const resultDark = level === 'win' ? '#06291d' : level === 'loss' ? '#330b14' : '#10263f';
-  const animalLabel = isLong ? 'BULL' : card.side === 'SHORT' ? 'BEAR' : 'SIGNAL';
-  const sideAnimal = isLong
-    ? `<path d="M92 94 C54 58 36 24 42 8 C72 28 94 50 112 76 C134 62 170 62 192 76 C210 50 232 28 262 8 C268 24 250 58 212 94 C218 112 214 136 198 154 L174 180 H130 L106 154 C90 136 86 112 92 94 Z" fill="${sideAccent}" opacity="0.95"/>
-       <path d="M124 118 L146 144 L168 118 Z" fill="#06120d" opacity="0.45"/>
-       <circle cx="126" cy="104" r="8" fill="#06120d"/><circle cx="166" cy="104" r="8" fill="#06120d"/>`
-    : `<path d="M78 68 C104 22 188 22 214 68 L250 42 C252 86 234 118 216 138 C206 178 178 202 146 202 C114 202 86 178 76 138 C58 118 40 86 42 42 Z" fill="${sideAccent}" opacity="0.95"/>
-       <path d="M106 112 H132 L120 134 Z M160 112 H186 L172 134 Z" fill="#150906"/>
-       <path d="M124 162 C138 174 154 174 168 162" stroke="#150906" stroke-width="9" stroke-linecap="round" fill="none"/>`;
-  const resultAnimal = level === 'win'
-    ? `<path d="M78 152 L128 202 L236 84" fill="none" stroke="${resultAccent}" stroke-width="30" stroke-linecap="round" stroke-linejoin="round"/>`
-    : level === 'loss'
-      ? `<path d="M84 70 C110 26 190 26 216 70 L252 46 C254 86 236 120 218 140 C208 178 178 202 150 202 C118 202 90 178 80 140 C62 120 44 86 46 46 Z" fill="${resultAccent}" opacity="0.95"/>
-         <path d="M110 112 H136 L122 134 Z M164 112 H190 L176 134 Z" fill="#17060a"/>
-         <path d="M116 166 C136 152 166 152 186 166" stroke="#17060a" stroke-width="10" stroke-linecap="round" fill="none"/>`
-      : `<circle cx="150" cy="126" r="82" fill="none" stroke="${resultAccent}" stroke-width="24"/><path d="M150 74 L150 136 L196 164" fill="none" stroke="${resultAccent}" stroke-width="20" stroke-linecap="round" stroke-linejoin="round"/>`;
-  const svg = `
-  <svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">
-    <defs>
-      <linearGradient id="canvas" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#03070b"/>
-        <stop offset="54%" stop-color="#071016"/>
-        <stop offset="100%" stop-color="#0d151d"/>
-      </linearGradient>
-      <linearGradient id="gold" x1="0" y1="0" x2="1" y2="0">
-        <stop offset="0%" stop-color="#7b5a25"/>
-        <stop offset="42%" stop-color="#e4b85d"/>
-        <stop offset="100%" stop-color="#7b5a25"/>
-      </linearGradient>
-      <radialGradient id="centerGlow" cx="50%" cy="46%" r="58%">
-        <stop offset="0%" stop-color="#233143" stop-opacity="0.32"/>
-        <stop offset="100%" stop-color="#03070b" stop-opacity="0"/>
-      </radialGradient>
-      <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
-        <feDropShadow dx="0" dy="18" stdDeviation="20" flood-color="#000000" flood-opacity="0.7"/>
-      </filter>
-    </defs>
-    <rect width="${width}" height="${height}" fill="url(#canvas)"/>
-    <rect width="${width}" height="${height}" fill="url(#centerGlow)"/>
-
-    <rect x="34" y="34" width="1212" height="652" rx="28" fill="#060d12" stroke="url(#gold)" stroke-width="4" filter="url(#shadow)"/>
-    <path d="M58 58 H154 M1126 58 H1222 M58 662 H154 M1126 662 H1222" stroke="url(#gold)" stroke-width="3" stroke-linecap="round"/>
-    <path d="M58 58 V154 M1222 58 V154 M58 566 V662 M1222 566 V662" stroke="url(#gold)" stroke-width="3" stroke-linecap="round"/>
-
-    <rect x="72" y="74" width="210" height="70" rx="18" fill="#0d151b" stroke="#6f5224" stroke-width="2"/>
-    <text x="118" y="104" font-size="18" font-weight="900" fill="#d9b467" font-family="Segoe UI, Arial, sans-serif">TRADE</text>
-    <text x="118" y="132" font-size="24" font-weight="950" fill="#f6e8bd" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.idLabel)}</text>
-    <circle cx="96" cy="109" r="18" fill="#1c2430" stroke="#d9b467"/><text x="96" y="118" text-anchor="middle" font-size="22" fill="#d9b467" font-family="Segoe UI, Arial, sans-serif">★</text>
-
-    <text x="640" y="122" text-anchor="middle" font-size="68" font-weight="950" fill="#f6d98b" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.symbol)}</text>
-    <path d="M438 152 H842" stroke="url(#gold)" stroke-width="3"/>
-    <text x="640" y="184" text-anchor="middle" font-size="28" font-weight="900" fill="#d7c08a" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.marketLabel)}</text>
-
-    <rect x="92" y="214" width="350" height="330" rx="20" fill="${sideDark}" stroke="#164f34" stroke-width="3"/>
-    <g transform="translate(126, 242) scale(0.95)">${sideAnimal}</g>
-    <text x="267" y="490" text-anchor="middle" font-size="58" font-weight="950" fill="${sideAccent}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.side)}</text>
-
-    <rect x="486" y="234" width="308" height="258" rx="18" fill="#091219" stroke="#253443" stroke-width="2"/>
-    <text x="528" y="286" font-size="24" font-weight="900" fill="#d8bf75" font-family="Segoe UI, Arial, sans-serif">🎯 TP:</text>
-    <text x="672" y="286" font-size="24" font-weight="950" fill="#22d37f" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.takeProfitPct ?? '--')}</text>
-    <text x="528" y="346" font-size="24" font-weight="900" fill="#d8bf75" font-family="Segoe UI, Arial, sans-serif">🛑 SL:</text>
-    <text x="672" y="346" font-size="24" font-weight="950" fill="#ff4269" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.stopLossPct ?? '--')}</text>
-    <text x="528" y="406" font-size="24" font-weight="900" fill="#d8bf75" font-family="Segoe UI, Arial, sans-serif">⏱ TIME:</text>
-    <text x="696" y="406" font-size="24" font-weight="950" fill="#f6e8bd" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.duration)}</text>
-    <text x="528" y="466" font-size="24" font-weight="900" fill="#d8bf75" font-family="Segoe UI, Arial, sans-serif">📈 PnL:</text>
-    <text x="690" y="466" font-size="24" font-weight="950" fill="${resultAccent}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(pnlText || '--')}</text>
-
-    <rect x="838" y="214" width="350" height="330" rx="20" fill="${resultDark}" stroke="${level === 'loss' ? '#671524' : level === 'win' ? '#16643f' : '#1e4c77'}" stroke-width="3"/>
-    <g transform="translate(930, 242) scale(0.95)">${resultAnimal}</g>
-    <text x="1013" y="430" text-anchor="middle" font-size="58" font-weight="950" fill="${resultAccent}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(statusText)}</text>
-    ${pnlText ? `<text x="1013" y="492" text-anchor="middle" font-size="50" font-weight="950" fill="${resultAccent}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(pnlText)}</text>` : ''}
-
-    <rect x="92" y="594" width="1096" height="54" rx="16" fill="#0b1218" stroke="#6f5224" stroke-width="2"/>
-    <text x="640" y="629" text-anchor="middle" font-size="24" font-weight="900" fill="#d9b467" font-family="Segoe UI, Arial, sans-serif">Auto Trading System By Muslim Alramadhan</text>
-  </svg>`;
-  return sharp(Buffer.from(svg)).png().toBuffer();
-  /*
-  const width = 1280;
-  const height = 720;
-  const accent = level === 'win' ? '#26d07c' : level === 'loss' ? '#f05f78' : '#66b6ff';
-  const accentGlow = level === 'win' ? '#123828' : level === 'loss' ? '#391723' : '#163450';
-  const sideAccent = card.side === 'LONG' ? '#2ad883' : card.side === 'SHORT' ? '#ff8a3d' : '#66b6ff';
-  const sideSurface = card.side === 'LONG' ? '#102b1f' : card.side === 'SHORT' ? '#312014' : '#14253f';
-  const statusSurface = level === 'win' ? '#122d22' : level === 'loss' ? '#341722' : '#17314e';
-  const signalValue = card.pnl ?? card.entry ?? '--';
-  const primaryStatus = card.statusLabel === 'NEW' ? 'ENTRY' : card.statusLabel;
-  const summaryValueLabel = primaryStatus === 'ENTRY' ? 'Entry Price' : 'Closed Result';
-  const confidenceWidth = card.confidence ? Math.max(96, Math.min(300, Number.parseInt(card.confidence, 10) * 3 || 150)) : 150;
-  const details = [
-    { label: 'Strategy', value: card.strategy, x: 620, y: 284, w: 270 },
-    { label: 'Timeframe', value: card.timeframe, x: 914, y: 284, w: 270 },
-    { label: 'Entry', value: card.entry ?? '--', x: 620, y: 418, w: 270 },
-    { label: 'Take Profit', value: card.takeProfit ?? '--', x: 914, y: 418, w: 270 },
-    { label: 'Stop Loss', value: card.stopLoss ?? '--', x: 620, y: 552, w: 270 },
-    { label: 'Confidence', value: card.confidence ?? '--', x: 914, y: 552, w: 270 }
-  ];
-  const detailBlocks = details.map(({ label, value, x, y, w }) => {
-    const isStrategy = label === 'Strategy';
-    const valueFontSize = isStrategy ? 24 : 30;
-    return `
-    <g transform="translate(${x}, ${y})">
-      <rect x="0" y="0" width="${w}" height="106" rx="24" fill="#10192a" stroke="#213652"/>
-      <text x="24" y="34" font-size="18" fill="#7f95b3" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(label)}</text>
-      <text x="24" y="74" font-size="${valueFontSize}" font-weight="700" fill="#f5f7fb" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(value)}</text>
-      <rect x="24" y="86" width="${Math.min(170, Math.max(82, String(value).length * 11))}" height="4" rx="2" fill="${accent}" opacity="0.82"/>
-    </g>
-  `;
-  }).join('');
-  const svg = `
-  <svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">
-    <defs>
-      <linearGradient id="canvas" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#060d18"/>
-        <stop offset="45%" stop-color="#0a1321"/>
-        <stop offset="100%" stop-color="#0e1728"/>
-      </linearGradient>
-      <linearGradient id="hero" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#101c2f"/>
-        <stop offset="100%" stop-color="#0b1423"/>
-      </linearGradient>
-      <linearGradient id="edge" x1="0" y1="0" x2="1" y2="0">
-        <stop offset="0%" stop-color="${accent}"/>
-        <stop offset="50%" stop-color="#7dd3fc"/>
-        <stop offset="100%" stop-color="${sideAccent}"/>
-      </linearGradient>
-      <filter id="softShadow" x="-20%" y="-20%" width="140%" height="140%">
-        <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#030812" flood-opacity="0.45"/>
-      </filter>
-    </defs>
-    <rect width="${width}" height="${height}" fill="url(#canvas)"/>
-    <circle cx="196" cy="138" r="240" fill="${accentGlow}" opacity="0.8"/>
-    <circle cx="1120" cy="160" r="180" fill="#101b31" opacity="0.95"/>
-    <circle cx="1070" cy="610" r="250" fill="#08111f" opacity="0.92"/>
-    <rect x="32" y="32" width="${width - 64}" height="${height - 64}" rx="38" fill="#0a1220" stroke="#1d304d" filter="url(#softShadow)"/>
-    <rect x="32" y="32" width="${width - 64}" height="6" rx="3" fill="url(#edge)"/>
-
-    <g transform="translate(60, 60)">
-      <rect x="0" y="0" width="520" height="600" rx="34" fill="url(#hero)" stroke="#223657"/>
-      <rect x="0" y="0" width="520" height="600" rx="34" fill="none" stroke="${accent}" opacity="0.18"/>
-      <text x="54" y="86" font-size="22" fill="#8aa2c1" font-family="Segoe UI, Arial, sans-serif">Crypto Trading System</text>
-      <text x="54" y="142" font-size="36" font-weight="700" fill="#f6f8fb" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.symbol)}</text>
-      <text x="54" y="176" font-size="20" fill="#9db3cd" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.idLabel)}</text>
-
-      <g transform="translate(54, 218)">
-        <rect x="0" y="0" width="186" height="88" rx="28" fill="${sideSurface}" stroke="${sideAccent}"/>
-        <text x="93" y="56" text-anchor="middle" font-size="42" font-weight="900" fill="${sideAccent}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.side)}</text>
-      </g>
-
-      <g transform="translate(258, 218)">
-        <rect x="0" y="0" width="208" height="88" rx="28" fill="${statusSurface}" stroke="${accent}"/>
-        <text x="104" y="56" text-anchor="middle" font-size="42" font-weight="900" fill="${accent}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(primaryStatus)}</text>
-      </g>
-
-      <text x="54" y="382" font-size="22" fill="#7f95b3" font-family="Segoe UI, Arial, sans-serif">${summaryValueLabel}</text>
-      <text x="54" y="466" font-size="88" font-weight="900" fill="${accent}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(signalValue)}</text>
-      <text x="54" y="514" font-size="16" fill="#8ea4c0" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.strategy)}</text>
-
-      <rect x="54" y="548" width="330" height="12" rx="6" fill="#162337"/>
-      <rect x="54" y="548" width="${confidenceWidth}" height="12" rx="6" fill="url(#edge)"/>
-      <text x="54" y="592" font-size="18" fill="#90a6c2" font-family="Segoe UI, Arial, sans-serif">Confidence ${escapeSvg(card.confidence ?? '--')}</text>
-    </g>
-
-    <text x="620" y="98" font-size="22" fill="#7e96b5" font-family="Segoe UI, Arial, sans-serif">Broadcast Elite</text>
-    <text x="620" y="144" font-size="44" font-weight="800" fill="#f5f7fb" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.symbol)} Signal Snapshot</text>
-
-    <g transform="translate(620, 186)">
-      <rect x="0" y="0" width="564" height="64" rx="26" fill="#0f1829" stroke="#223657"/>
-      <rect x="18" y="14" width="184" height="36" rx="18" fill="${sideSurface}" stroke="${sideAccent}"/>
-      <text x="110" y="38" text-anchor="middle" font-size="22" font-weight="800" fill="${sideAccent}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.side)}</text>
-      <rect x="220" y="14" width="204" height="36" rx="18" fill="${statusSurface}" stroke="${accent}"/>
-      <text x="322" y="38" text-anchor="middle" font-size="22" font-weight="800" fill="${accent}" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(primaryStatus)}</text>
-      <text x="536" y="39" text-anchor="end" font-size="19" fill="#96acc7" font-family="Segoe UI, Arial, sans-serif">${escapeSvg(card.idLabel)} | ${escapeSvg(card.timeframe)}</text>
-    </g>
-
-    ${detailBlocks}
-
-    <g transform="translate(620, 36)">
-      <rect x="0" y="0" width="564" height="6" rx="3" fill="url(#edge)"/>
-    </g>
-
-  </svg>`;
-  return sharp(Buffer.from(svg)).png().toBuffer();
-  */
-}
 
 // Telegram chart image: candles around the trade with entry, TP, SL and the exit marked.
 type TelegramChartSpec = {
@@ -6922,7 +6162,7 @@ function buildSignalChartSpec(signal: TradeSignal, status: 'ENTRY' | 'WIN' | 'LO
 
 async function fetchTelegramChartCandles(spec: TelegramChartSpec): Promise<Candle[]> {
   const step = BACKTEST_STEP_MS[spec.timeframe] ?? 60_000;
-  const from = spec.openedAt - 80 * step;
+  const from = spec.openedAt - 240 * step;
   const to = (spec.closedAt ?? Date.now()) + 20 * step;
   if (spec.timeframe !== '10m') return fetchBinanceKlinesRange(spec.market, spec.symbol, spec.timeframe, from, to);
   // Binance has no 10m interval: build it from 5m pairs.
@@ -6949,10 +6189,11 @@ function telegramSnapshotWindow(all: Candle[], spec: TelegramChartSpec): Candle[
   const step = BACKTEST_STEP_MS[spec.timeframe] ?? 60_000;
   const entryIndex = Math.max(0, all.findIndex(candle => candle.openTime + step > spec.openedAt));
   const exitIndex = spec.closedAt ? all.findIndex(candle => candle.openTime + step > (spec.closedAt as number)) : -1;
-  const first = Math.max(0, entryIndex - 60);
-  const last = exitIndex < 0 ? all.length - 1 : Math.min(all.length - 1, exitIndex + 15);
+  // Many candles before the entry so the reader sees why the coin was picked; trimmed to 360 max.
+  const first = Math.max(0, entryIndex - 220);
+  const last = exitIndex < 0 ? all.length - 1 : Math.min(all.length - 1, exitIndex + 20);
   const window = all.slice(first, last + 1);
-  return window.length > 260 ? all.slice(first, first + 260) : window;
+  return window.length > 360 ? window.slice(0, 360) : window;
 }
 
 async function captureTelegramSnapshot(id: string): Promise<Buffer> {
@@ -6993,6 +6234,33 @@ async function generateTelegramChartImage(spec: TelegramChartSpec): Promise<Buff
   }
 }
 
+function formatTextCaption(title: string, message: string) {
+  return [
+    `<b>${escapeHtml(title)}</b>`,
+    escapeHtml(message),
+    '',
+    `✨ <b>Auto Trading System By Muslim Alramadhan</b> ✨`
+  ].join('\n');
+}
+
+function formatChartCaption(chart: TelegramChartSpec) {
+  const statusLine = chart.status === 'WIN' ? '✅ Take profit' : chart.status === 'LOSS' ? '❌ Stop loss' : '🔵 Entry';
+  const channelLine = PUBLIC_TELEGRAM_INVITE_URL ? `📣 <b>Public Channel on Telegram Link</b> ${escapeHtml(PUBLIC_TELEGRAM_INVITE_URL)}` : null;
+  return [
+    `#️⃣ <b>Trade:</b> ${escapeHtml(chart.tradeId)}`,
+    `🪙 <b>Coin:</b> ${escapeHtml(chart.symbol)}`,
+    `🏛️ <b>Market:</b> ${escapeHtml(chart.market === 'futures' ? 'FUTURES' : 'SPOT')} · ${escapeHtml(chart.timeframe)}`,
+    `${chart.side === 'LONG' ? '🟢' : '🟠'} <b>Side:</b> ${escapeHtml(chart.side)}`,
+    `💵 <b>Entry price:</b> ${escapeHtml(String(chart.entry))}`,
+    `${statusLine}`,
+    `⏱️ <b>Duration:</b> ${escapeHtml(chart.durationText)}`,
+    chart.pnlText && chart.pnlText !== '--' ? `📈 <b>PnL:</b> ${escapeHtml(chart.pnlText)}` : '',
+    '',
+    ...(channelLine ? [channelLine, ''] : []),
+    `✨ <b>Auto Trading System By Muslim Alramadhan</b> ✨`
+  ].filter(line => line !== '').join('\n');
+}
+
 async function sendTelegramNotificationViaBot(botToken: string | undefined, targetChatId: string | undefined, title: string, message: string, level: 'info' | 'win' | 'loss', audience: 'public' | 'private' = 'public', chart?: TelegramChartSpec): Promise<TelegramDeliveryResult> {
   if (!botToken) return { ok: false, message: 'Telegram bot token is missing.' };
   if (!targetChatId) return { ok: false, message: 'Telegram chat id is missing.' };
@@ -7000,36 +6268,31 @@ async function sendTelegramNotificationViaBot(botToken: string | undefined, targ
     return { ok: false, message: 'Telegram private invite links cannot be used as Bot API chat_id. Add the bot as channel admin and use the numeric channel id that starts with -100, or use a public @channel username.' };
   }
   const resolvedChatId: string = targetChatId;
-  const card = parseTelegramCardData(title, message, level);
-  const caption = formatTelegramCaption(card);
+  // Signal posts with a chart go out as the chart image with a caption. Everything else is plain text. No card image.
+  const caption = chart ? formatChartCaption(chart) : formatTextCaption(title, message);
   let photoErrorMessage = '';
-  try {
-    // Public signal posts show the chart with entry and exit; the card is the fallback.
-    const image = chart
-      ? await generateTelegramChartImage(chart).catch(error => {
-        console.error('[telegram] chart render failed, using card:', error);
-        return generateTelegramCard(card, level, audience);
-      })
-      : await generateTelegramCard(card, level, audience);
-    const form = new FormData();
-    form.set('chat_id', resolvedChatId);
-    form.set('caption', caption);
-    form.set('parse_mode', 'HTML');
-    form.set('disable_web_page_preview', 'true');
-    const pngBytes = new Uint8Array(image);
-    form.set('photo', new Blob([pngBytes], { type: 'image/png' }), `signal-${card.idLabel.replace('#', '')}.png`);
-    const response = await fetch(`https://api.telegram.org/bot${botToken}/sendPhoto`, {
-      method: 'POST',
-      body: form
-    });
-    const body = await response.json().catch(async () => ({ ok: false, description: await response.text().catch(() => 'Unable to read Telegram response body') })) as TelegramApiResponse;
-    if (!response.ok || !body.ok) {
-      throw new Error(`Telegram sendPhoto failed (${response.status}${body.error_code ? `/${body.error_code}` : ''}): ${body.description ?? 'Unknown Telegram API error'}`);
+  if (chart) {
+    try {
+      const image = await generateTelegramChartImage(chart);
+      const form = new FormData();
+      form.set('chat_id', resolvedChatId);
+      form.set('caption', caption);
+      form.set('parse_mode', 'HTML');
+      const pngBytes = new Uint8Array(image);
+      form.set('photo', new Blob([pngBytes], { type: 'image/png' }), `signal-${chart.tradeId.replace('#', '')}.png`);
+      const response = await fetch(`https://api.telegram.org/bot${botToken}/sendPhoto`, {
+        method: 'POST',
+        body: form
+      });
+      const body = await response.json().catch(async () => ({ ok: false, description: await response.text().catch(() => 'Unable to read Telegram response body') })) as TelegramApiResponse;
+      if (!response.ok || !body.ok) {
+        throw new Error(`Telegram sendPhoto failed (${response.status}${body.error_code ? `/${body.error_code}` : ''}): ${body.description ?? 'Unknown Telegram API error'}`);
+      }
+      return { ok: true, message: 'Telegram photo delivered.' };
+    } catch (error) {
+      photoErrorMessage = error instanceof Error ? error.message : 'Telegram sendPhoto failed.';
+      console.error('[telegram] sendPhoto failed, falling back to sendMessage:', error);
     }
-    return { ok: true, message: 'Telegram photo delivered.' };
-  } catch (error) {
-    photoErrorMessage = error instanceof Error ? error.message : 'Telegram sendPhoto failed.';
-    console.error('[telegram] sendPhoto failed, falling back to sendMessage:', error);
   }
   try {
     const response = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
@@ -9259,8 +8522,8 @@ app.post('/api/telegram/public-channel', requireAdmin, async (req, res) => {
   saveState();
   const delivery = telegramRuntimeSettings.publicChannelEnabled
     ? await sendPublicTelegramNotification(
-      `New Signal ${formatTradeIdLabel(0)}`,
-      'SPOT | BTCUSDT LONG | Direction ENTRY | Entry price 68,420.50 | TP 2.63% | SL -1.05% | Duration -- | Execution live_accepted',
+      'Public channel connection test',
+      'Public channel alerts are enabled. This is a connection test, not a trade signal.',
       'info'
     )
     : { ok: true, message: 'Public Telegram channel alerts disabled.' };

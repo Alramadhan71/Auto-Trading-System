@@ -1794,15 +1794,16 @@ function addTradeLevelLine(
   series: ISeriesApi<'Candlestick'>,
   price: number | undefined,
   title: string,
-  color: string
+  color: string,
+  soft = false
 ) {
   const axisTextColor = getComputedStyle(document.documentElement).getPropertyValue('--brand-text').trim() || '#ffffff';
   if (typeof price !== 'number' || !Number.isFinite(price) || price <= 0) return;
   series.createPriceLine({
     price,
     color,
-    lineWidth: 2,
-    lineStyle: LineStyle.Solid,
+    lineWidth: soft ? 1 : 2,
+    lineStyle: soft ? LineStyle.Dotted : LineStyle.Solid,
     lineVisible: true,
     axisLabelVisible: true,
     title,
@@ -10031,9 +10032,9 @@ function TelegramSnapshotPage({ id }: { id: string }) {
       priceFormat: { type: 'price', precision: pricePrecisionFor(spec.entry), minMove: 0.00000001 }
     });
     series.setData(candles.map(candle => ({ time: candle.time as UTCTimestamp, open: candle.open, high: candle.high, low: candle.low, close: candle.close })));
-    addTradeLevelLine(series, spec.entry, 'ENTRY', gold);
-    addTradeLevelLine(series, spec.takeProfit, 'TP', up);
-    addTradeLevelLine(series, spec.stopLoss, 'SL', down);
+    addTradeLevelLine(series, spec.entry, 'ENTRY', gold, true);
+    addTradeLevelLine(series, spec.takeProfit, 'TP', up, true);
+    addTradeLevelLine(series, spec.stopLoss, 'SL', down, true);
     // Each marker sits on the candle that contains the entry or the exit moment.
     const candleAt = (ms: number) => {
       const seconds = ms / 1000;
