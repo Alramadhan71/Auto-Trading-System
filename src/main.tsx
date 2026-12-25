@@ -10198,7 +10198,7 @@ function TelegramSnapshotPage({ id }: { id: string }) {  const chartRef = useRef
       </div>
       <div style={{ position: 'relative', flex: 1, minHeight: 0 }}>
         <div ref={chartRef} style={{ position: 'absolute', inset: 0, borderRadius: 12, overflow: 'hidden', border: '1px solid #263247' }} />
-        {farBadges.map(badge => <div key={badge.key} style={{ position: 'absolute', zIndex: 5, left: 12, right: 12, top: badge.side === 'above' ? 10 : undefined, bottom: badge.side === 'below' ? 10 : undefined, height: 30, boxSizing: 'border-box', display: 'flex', alignItems: 'center', gap: 16, padding: '0 14px', borderRadius: 6, background: '#132034', border: `1px solid ${badge.color}`, color: badge.color, fontSize: 16, fontWeight: 800 }}>
+        {farBadges.map(badge => <div key={badge.key} style={{ position: 'absolute', zIndex: 5, left: 12, right: 96, top: badge.side === 'above' ? 10 : undefined, bottom: badge.side === 'below' ? 10 : undefined, height: 30, boxSizing: 'border-box', display: 'flex', alignItems: 'center', gap: 16, padding: '0 14px', borderRadius: 6, background: '#132034', border: `1px solid ${badge.color}`, color: badge.color, fontSize: 16, fontWeight: 800 }}>
           <span>{`${badge.label} ${badge.side === 'above' ? '▲' : '▼'} ${fmtPrice(badge.price)}`}</span>
           <span style={{ color: '#9fb0c8', fontWeight: 600, fontSize: 14 }}>{badge.side === 'above' ? 'outside range · above candles' : 'outside range · below candles'}</span>
         </div>)}
