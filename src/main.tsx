@@ -7442,29 +7442,30 @@ function AutoTradePage({
             </form>}
           </section>}
         </div>}
-        {adminWorkspaceTab === 'settings' && settingsWorkspaceTab === 'access' && <section className="admin-personal-panel open">
-          <div className="admin-personal-toggle">
+        {adminWorkspaceTab === 'settings' && settingsWorkspaceTab === 'access' && <section className="admin-personal-panel open access-v2">
+          <div className="access-v2-head">
             <div>
-              <h2>Admin Personal Control</h2>
-              <span>{adminUsername || 'admin'} | Telegram {adminTelegramNotificationEnabled ? 'ON' : 'OFF'}</span>
+              <span className="access-v2-eyebrow">Settings · Access</span>
+              <h2>Admin Access</h2>
             </div>
-            <div className="live-rules-badge-row">
-              <span className={`nav-badge ${adminTelegramNotificationEnabled ? 'glow' : 'subtle'}`}>Personal</span>
-            </div>
+            <span className="nav-badge subtle">{adminUsername || 'admin'}</span>
           </div>
-          <div className="admin-personal-body">
-            <section className="admin-personal-card telegram">
-              <div className="admin-personal-card-head">
-                <div>
-                  <span>Telegram</span>
-                  <strong>{adminTelegram || 'No Telegram account'}</strong>
-                </div>
-                <b className={adminTelegramMeta.badgeClass}>{adminTelegramMeta.badge}</b>
-              </div>
-              <div className="admin-personal-actions">
-                <button type="button" className={adminTelegramNotificationEnabled ? 'active' : ''} onClick={toggleAdminTelegramNotification}>
-                  {adminTelegramNotificationEnabled ? 'ON' : 'OFF'}
+          <div className="access-v2-summary">
+            <article><span>Password</span><strong className={adminPasswordProtected ? 'good' : 'warn'}>{adminPasswordProtected ? 'Protected' : 'Not set'}</strong></article>
+            <article><span>Telegram</span><strong className={adminTelegram ? 'good' : 'warn'}>{adminTelegram ? 'Linked' : 'Not linked'}</strong></article>
+            <article><span>Notifications</span><strong className={adminTelegramNotificationEnabled ? 'good' : 'muted'}>{adminTelegramNotificationEnabled ? 'On' : 'Off'}</strong></article>
+            <article><span>Phone</span><strong className={adminPhone ? 'good' : 'warn'}>{adminPhone ? 'Added' : 'Missing'}</strong></article>
+          </div>
+          <div className="access-v2-grid">
+            <section className="access-v2-card">
+              <div className="access-v2-card-head"><h3>Telegram</h3><b className={adminTelegramMeta.badgeClass}>{adminTelegramMeta.badge}</b></div>
+              <div className="access-v2-kv"><span>Account</span><strong>{adminTelegram || 'No Telegram account'}</strong></div>
+              <div className="access-v2-kv"><span>Trade alerts</span>
+                <button type="button" className={adminTelegramNotificationEnabled ? 'access-v2-switch on' : 'access-v2-switch'} onClick={toggleAdminTelegramNotification} aria-label="Trade alerts">
+                  <span>{adminTelegramNotificationEnabled ? 'ON' : 'OFF'}</span><i />
                 </button>
+              </div>
+              <div className="access-v2-actions">
                 <button
                   type="button"
                   onClick={() => (adminTelegramMeta.action === 'test'
@@ -7485,19 +7486,15 @@ function AutoTradePage({
               </div>
               {telegramActionMessage && <small className={`telegram-inline-message ${telegramActionLevel}`}>{telegramActionMessage}</small>}
             </section>
-            <section className="admin-personal-card access">
-              <div className="admin-personal-card-head">
-                <div>
-                  <span>Admin Access</span>
-                  <strong>{adminUsername || 'admin'}</strong>
-                </div>
-                <button type="button" onClick={adminCredentialsOpen ? closeAdminCredentialsEditor : openAdminCredentialsEditor}>{adminCredentialsOpen ? 'Close' : 'Edit'}</button>
+
+            <section className="access-v2-card">
+              <div className="access-v2-card-head">
+                <h3>Profile</h3>
+                <button type="button" className="ghost" onClick={adminCredentialsOpen ? closeAdminCredentialsEditor : openAdminCredentialsEditor}>{adminCredentialsOpen ? 'Close' : 'Edit'}</button>
               </div>
-              <div className="admin-personal-summary">
-                <article><span>Password</span><strong className={adminPasswordProtected ? 'protected-status' : 'unset-status'}>{adminPasswordProtected ? 'Protected' : 'Not set'}</strong></article>
-                <article><span>Telegram</span><strong>{adminTelegram || '-'}</strong></article>
-                <article><span>Phone</span><strong>{adminPhone || '-'}</strong></article>
-              </div>
+              <div className="access-v2-kv"><span>Username</span><strong>{adminUsername || 'admin'}</strong></div>
+              <div className="access-v2-kv"><span>Telegram</span><strong>{adminTelegram || '-'}</strong></div>
+              <div className="access-v2-kv"><span>Phone</span><strong>{adminPhone || '-'}</strong></div>
               {adminCredentialMessage && <small className={adminCredentialMessage === 'Saved.' ? 'admin-credential-message good' : 'admin-credential-message'}>{adminCredentialMessage}</small>}
               {adminCredentialsOpen && <form className="admin-credentials-editor personal" onSubmit={event => { event.preventDefault(); saveAdminCredentials(); }}>
                 <label className="required-field">
@@ -7533,6 +7530,12 @@ function AutoTradePage({
                   <button type="button" className="ghost" onClick={closeAdminCredentialsEditor}>Cancel</button>
                 </div>
               </form>}
+            </section>
+
+            <section className="access-v2-card access-v2-wide">
+              <div className="access-v2-card-head"><h3>Binance keys</h3><b className={binanceConnection.connected ? 'good' : 'muted'}>{binanceConnection.connected ? 'Verified' : binanceConnection.saved ? 'Save only' : 'Not connected'}</b></div>
+              <div className="access-v2-kv"><span>Key fingerprint</span><strong>{binanceConnection.keyFingerprint ?? '-'}</strong></div>
+              <div className="access-v2-kv"><span>Last verified</span><strong>{binanceConnection.verifiedAt ? entryTime(binanceConnection.verifiedAt) : '-'}</strong></div>
             </section>
           </div>
         </section>}
