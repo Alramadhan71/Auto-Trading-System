@@ -3629,7 +3629,6 @@ function rememberBrokerRiskControl(symbol: string, message: string) {
     futuresRiskControlCooldown.set(symbol, Date.now() + 6 * 60 * 60 * 1000);
   }
   if (lower.includes('market is closed')) {
-    symbolPauseUntil.set(symbol, Date.now() + 6 * 60 * 60_000);
   }
 }
 
@@ -4729,13 +4728,6 @@ function invalidateComputedCaches() {
 const percent = (from: number, to: number, side: Side) =>
   side === 'LONG' ? ((to - from) / from) * 100 : ((from - to) / from) * 100;
 
-const STRATEGY_PAUSE_RULE = {
-  minClosedTrades: 10,
-  minWinRate: 52,
-  maxNetLossPct: -5,
-  lossStreak: 2,
-  cooldownMs: 4 * 60 * 60_000
-};
 
 const ENTRY_QUALITY_ACCEPT_SCORE = 85;
 const ENTRY_QUALITY_HARD_FLOOR = 78;
@@ -4760,8 +4752,6 @@ const LEDGER_RECENT_STRATEGY_GATE = {
 
 let spotLongMarketGateCache: { checkedAt: number; allowed: boolean } | null = null;
 const directionalMarketGateCache = new Map<string, { checkedAt: number; allowed: boolean }>();
-const strategyPauseUntil = new Map<string, number>();
-const symbolPauseUntil = new Map<string, number>();
 
 function getRangeStartForKey(range: string, customFrom?: string) {
   const now = Date.now();
@@ -7116,30 +7106,6 @@ function lookup24hNetPnlLabel(idLabel: string) {
   return `${netPnl >= 0 ? '+' : ''}${netPnl.toFixed(2)}%`;
 }
 
-function isStrategyTemporarilyPaused(strategyId: string) {
-  const pauseUntil = strategyPauseUntil.get(strategyId);
-  if (pauseUntil && pauseUntil > Date.now()) return true;
-  const closed = signals
-    .filter(signal => signal.strategyId === strategyId && signal.status !== 'OPEN')
-    .slice(0, STRATEGY_PAUSE_RULE.minClosedTrades);
-  if (closed.length < STRATEGY_PAUSE_RULE.minClosedTrades) return false;
-  const wins = closed.filter(signal => signal.status === 'WIN').length;
-  const winRate = (wins / closed.length) * 100;
-  const netPnl = closed.reduce((sum, signal) => sum + closedSignalPnl(signal), 0);
-  const lossStreak = closed.slice(0, STRATEGY_PAUSE_RULE.lossStreak).every(signal => signal.status === 'LOSS');
-  const shouldPause = lossStreak || winRate < STRATEGY_PAUSE_RULE.minWinRate || netPnl <= STRATEGY_PAUSE_RULE.maxNetLossPct;
-  if (shouldPause) strategyPauseUntil.set(strategyId, Date.now() + STRATEGY_PAUSE_RULE.cooldownMs);
-  return shouldPause;
-}
-
-function isSymbolTemporarilyPaused(symbol: string) {
-  const pauseUntil = symbolPauseUntil.get(symbol);
-  if (!pauseUntil) return false;
-  if (pauseUntil > Date.now()) return true;
-  symbolPauseUntil.delete(symbol);
-  return false;
-}
-
 function isMacroUptrend(candles: Candle[]) {
   if (candles.length < 50) return false;
   const closes = candles.map(candle => candle.close);
@@ -7259,8 +7225,6 @@ async function scanMarket() {
           const rawCandidates: SignalCandidate[] = [];
           for (const strategy of active) {
             if (version !== scanVersion || selectedStrategies.size === 0 || !selectedStrategies.has(strategy.id)) return;
-            if (isStrategyTemporarilyPaused(strategy.id)) continue;
-            if (isSymbolTemporarilyPaused(ticker.symbol)) continue;
             evaluatedStrategies += 1;
             const draft = strategy.evaluate(candles, ticker, market, timeframe);
             if (!draft) continue;
@@ -7382,13 +7346,9 @@ function closeLedgerSignal(
   options: { notify?: boolean; pauseSymbol?: boolean } = {}
 ) {
   const shouldNotify = options.notify ?? countsInLedgerSimulation(signal);
-  const shouldPauseSymbol = options.pauseSymbol ?? countsInLedgerSimulation(signal);
   signal.status = status;
   signal.closedAt = Date.now();
   signal.closePrice = closePrice;
-  if (status === 'LOSS' && shouldPauseSymbol) {
-    symbolPauseUntil.set(signal.symbol, Date.now() + 6 * 60 * 60_000);
-  }
   invalidateComputedCaches();
   saveState();
   broadcast('signalClosed', signal);
