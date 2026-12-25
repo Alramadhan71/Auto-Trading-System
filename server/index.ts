@@ -1180,7 +1180,7 @@ type DemoAccount = {
   updatedAt: number;
 };
 function defaultDemoAccountSettings(): DemoAccountSettings {
-  return { scope: 'all', coins: [], timeframes: [], strategyIds: [], running: false };
+  return { scope: 'single', coins: ['BTCUSDT'], timeframes: [], strategyIds: ['scalp-ema-pullback'], running: false };
 }
 function sanitizeDemoAccountSettings(input: unknown): DemoAccountSettings {
   const body = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;

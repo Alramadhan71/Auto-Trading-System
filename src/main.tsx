@@ -798,7 +798,7 @@ function demoAccountRows(account: DemoAccountView | undefined): SignalTradeRow[]
     } as unknown as SignalTradeRow;
   });
 }
-const defaultDemoProfileSettings: DemoProfileSettings = { scope: 'all', coins: [], timeframes: [], strategyIds: [], runs: [] };
+const defaultDemoProfileSettings: DemoProfileSettings = { scope: 'single', coins: ['BTCUSDT'], timeframes: [], strategyIds: ['scalp-ema-pullback'], runs: [] };
 function loadDemoSettings(): DemoSettingsMap {
   try {
     return JSON.parse(localStorage.getItem(DEMO_SETTINGS_KEY) ?? '{}') as DemoSettingsMap;
@@ -7765,7 +7765,7 @@ function DashboardPage({
       const body = JSON.stringify({
         scope: config.scope,
         coins: config.coins,
-        timeframes: config.timeframes,
+        timeframes: [],
         strategyIds: config.strategyIds,
         running: config.runs.length > 0 && config.runs[config.runs.length - 1].to === undefined
       });
@@ -7789,24 +7789,22 @@ function DashboardPage({
     setActiveSimulationLedgerId(id);
     selectDashboardTab('ledger');
   };
-  // All: every page shows all coins and all timeframes.
-  const applyAllDemo = () => {
-    setDemoSettings(prev => {
-      const next = { ...prev };
-      for (const experiment of demoExperiments) next[experiment.id] = { ...demoSettingsFor(prev, experiment.id), scope: 'all', coins: [], timeframes: [], strategyIds: [] };
-      return next;
-    });
-  };
-  // Distribute: every strategy page runs (on) or stops (off).
-  const setDistributeDemo = (on: boolean) => {
+  // Start all: every demo page runs, with all coins and all strategies selected.
+  const startAllDemo = () => {
     const now = Date.now();
     setDemoSettings(prev => {
       const next = { ...prev };
       for (const experiment of demoExperiments) {
         const cfg = demoSettingsFor(prev, experiment.id);
         const isRunning = cfg.runs.length > 0 && cfg.runs[cfg.runs.length - 1].to === undefined;
-        if (on && !isRunning) next[experiment.id] = { ...cfg, runs: [...cfg.runs, { from: now }] };
-        if (!on && isRunning) next[experiment.id] = { ...cfg, runs: cfg.runs.map((run, index, all) => index === all.length - 1 ? { ...run, to: now } : run) };
+        next[experiment.id] = {
+          ...cfg,
+          scope: 'all',
+          coins: [],
+          timeframes: [],
+          strategyIds: stats.map(item => item.strategyId),
+          runs: isRunning ? cfg.runs : [...cfg.runs, { from: now }]
+        };
       }
       return next;
     });
@@ -7897,7 +7895,7 @@ function DashboardPage({
         </div>
         {dashboardWorkspaceTab === 'options' && <SimulationProfiles stats={stats} signals={signals} dashboard={dashboard} selected={selected} />}
         {dashboardWorkspaceTab === 'routing' && <SignalRoutingPreview signals={signals} stats={stats} />}
-        {dashboardWorkspaceTab === 'compare' && <SimulationCompare demoAccounts={demoAccounts} demoSettings={demoSettings} experiments={demoExperiments} stats={stats} onOpen={openDemoProfile} onAll={applyAllDemo} onDistribute={setDistributeDemo} />}
+        {dashboardWorkspaceTab === 'compare' && <SimulationCompare demoAccounts={demoAccounts} demoSettings={demoSettings} experiments={demoExperiments} stats={stats} onOpen={openDemoProfile} onStartAll={startAllDemo} />}
         {(['ledger', 'performance', 'notifications'].includes(dashboardWorkspaceTab)) && <PerformanceChart
           stats={stats}
           signals={signals}
@@ -7992,7 +7990,7 @@ function SignalRoutingPreview({ signals, stats }: { signals: Signal[]; stats: St
   </section>;
 }
 
-function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onOpen, onAll, onDistribute }: { demoAccounts: DemoAccountView[]; demoSettings: DemoSettingsMap; experiments: { id: string; name: string }[]; stats: Stat[]; onOpen: (id: string) => void; onAll: () => void; onDistribute: (on: boolean) => void }) {
+function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onOpen, onStartAll }: { demoAccounts: DemoAccountView[]; demoSettings: DemoSettingsMap; experiments: { id: string; name: string }[]; stats: Stat[]; onOpen: (id: string) => void; onStartAll: () => void }) {
   const cards = useMemo(() => experiments.map(experiment => {
     const account = demoAccounts.find(item => item.pageId === experiment.id);
     const rows = demoAccountRows(account);
@@ -8004,14 +8002,18 @@ function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onO
     const single = cfg.strategyIds.length === 1 ? stats.find(item => item.strategyId === cfg.strategyIds[0])?.name : undefined;
     return { experiment, account, rows, cfg, running, equity, netPct: (equity - starting) / starting * 100, title: single ?? experiment.name };
   }), [experiments, demoAccounts, demoSettings, stats]);
-  const allRunning = cards.length > 0 && cards.every(card => card.running);
   const signedPct = (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`;
   const signedUsd = (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(2)} USDT`;
+  const strategyLabelFor = (ids: string[]) => {
+    if (ids.length === 0 || ids.length === stats.length) return 'All strategies';
+    if (ids.length === 1) return stats.find(item => item.strategyId === ids[0])?.name ?? ids[0];
+    return `${ids.length} strategies`;
+  };
   return <section className="simulation-compare-panel">
     <div className="section-title compact dashboard-section-title"><h2>Overview</h2></div>
     <div className="demo-overview-controls">
-      <button type="button" className="demo-control-button" onClick={onAll}>All coins · All strategies · All timeframes</button>
-      <button type="button" className={`demo-control-button${allRunning ? ' active' : ''}`} onClick={() => onDistribute(!allRunning)}>{allRunning ? 'Stop distribution' : 'Distribute strategies'}</button>
+      <button type="button" className="demo-control-button" onClick={onStartAll}>Start all strategies</button>
+      <span className="demo-overview-hint">Sets All coins and All strategies by default</span>
     </div>
     <div className="simulation-compare-grid">
       {cards.map(({ experiment, account, rows, cfg, running, equity, netPct, title }) => {
@@ -8020,7 +8022,6 @@ function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onO
         const wins = rows.filter(row => row.status === 'WIN').length;
         const losses = rows.filter(row => row.status === 'LOSS').length;
         const coinLabel = cfg.scope === 'all' ? 'All coins' : (cfg.coins[0] ?? 'No coin');
-        const timeframeLabel = cfg.timeframes.length ? cfg.timeframes.join(' · ') : 'All timeframes';
         return <article
           key={experiment.id}
           role="button"
@@ -8047,7 +8048,7 @@ function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onO
           </dl>
           <div className="sim-card-chips">
             <span className="sim-chip">{coinLabel}</span>
-            <span className="sim-chip">{timeframeLabel}</span>
+            <span className="sim-chip">{strategyLabelFor(cfg.strategyIds)}</span>
           </div>
         </article>;
       })}
@@ -8799,11 +8800,11 @@ function DemoProfileView({ name, pageId, account, rows, settings, onSettingsChan
         <small className="demo-settings-note">{`Starts at ${starting.toLocaleString('en-US')} USDT · one trade at a time, full capital per trade`}</small>
       </div>
       <div className="backtest-form">
-        <LedgerOptionDropdown<'single' | 'all'> label="Coins" value={settings.scope} options={[{ value: 'all', label: 'All coins' }, { value: 'single', label: 'One coin' }]} onChange={scope => onSettingsChange({ scope })} />
+        <LedgerOptionDropdown<'single' | 'all'> label="Coins" value={settings.scope} options={[{ value: 'single', label: 'One coin' }, { value: 'all', label: 'All coins' }]} onChange={scope => onSettingsChange({ scope })} />
         {settings.scope === 'single'
           ? <BacktestSymbolPicker value={settings.coins[0] ?? 'BTCUSDT'} options={coinOptions} onChange={symbol => onSettingsChange({ coins: [symbol] })} />
           : <BacktestCoinsPicker coins={coinOptions} />}
-        <BacktestMultiSelect<Timeframe> label="Timeframes" options={DEMO_TIMEFRAMES.map(item => ({ value: item, label: item }))} selected={settings.timeframes} onChange={timeframes => onSettingsChange({ timeframes })} allLabel="All timeframes" />
+
         <BacktestMultiSelect<string> label="Strategies" options={stats.map(item => ({ value: item.strategyId, label: item.name }))} selected={settings.strategyIds} onChange={strategyIds => onSettingsChange({ strategyIds })} allLabel="All strategies" />
       </div>
     </section>
