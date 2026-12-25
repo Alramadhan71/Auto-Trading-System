@@ -8669,6 +8669,31 @@ app.get('/api/portfolio/live-summary', requireAuth, async (req, res) => {
     res.status(500).json({ ok: false, message: error instanceof Error ? error.message : 'Unable to build live portfolio summary.' });
   }
 });
+let binanceLedgerCache: { key: string; createdAt: number; payload: unknown } | null = null;
+async function tryBinanceLiveLedger(filters: BinanceLivePortfolioFilters) {
+  if (!binanceVaultState.connected) return null;
+  const key = JSON.stringify(filters);
+  if (binanceLedgerCache && binanceLedgerCache.key === key && Date.now() - binanceLedgerCache.createdAt < 20000) {
+    return binanceLedgerCache.payload;
+  }
+  try {
+    const result = await buildBinanceLivePortfolio(filters);
+    if (!result.wallet.ok) return null;
+    const payload = {
+      ok: true,
+      source: 'binance',
+      lastSyncAt: Date.now(),
+      summary: result.summary,
+      filterCounts: result.filterCounts,
+      accepted: { total: result.acceptedRows.length, page: 1, pageSize: result.acceptedRows.length, rows: result.acceptedRows },
+      rejected: { total: 0, rows: [] }
+    };
+    binanceLedgerCache = { key, createdAt: Date.now(), payload };
+    return payload;
+  } catch {
+    return null;
+  }
+}
 app.get('/api/portfolio/live-ledger', requireAuth, async (req, res) => {
   try {
     syncExecutionSignalsFromDashboard();
@@ -8697,6 +8722,13 @@ app.get('/api/portfolio/live-ledger', requireAuth, async (req, res) => {
 
     const rangeStart = getRangeStartForKey(range, customFrom);
     const rangeEnd = getRangeEndForKey(range, customTo);
+    const binanceLedger = await tryBinanceLiveLedger({
+      rangeStart, rangeEnd, statusFilter, sideFilter, marketFilter, timeframeFilter, modeFilter, acceptedKind, rejectedKind, acceptedQuery, rejectedQuery
+    });
+    if (binanceLedger) {
+      res.json(binanceLedger);
+      return;
+    }
     const acceptedStatuses = new Set<NonNullable<TradeSignal['executionStatus']>>(['live_accepted', 'test_accepted']);
     const futuresPositions = marketFilter === 'spot' ? new Map<string, BinanceFuturesPosition>() : await readOpenFuturesPositions().catch(() => new Map<string, BinanceFuturesPosition>());
     const wallet = await readBinanceWalletSummary();

@@ -330,6 +330,8 @@ type BinanceWalletSummary = {
 
 type LivePortfolioLedgerResponse = {
   ok: boolean;
+  source?: string;
+  lastSyncAt?: number;
   summary: {
     startingBalance: number;
     currentCapital: number;
@@ -7010,7 +7012,9 @@ function AutoTradePage({
           {portfolioWorkspaceTab === 'summary' && <section className="portfolio-card workspace-summary-panel">
             <div className="portfolio-card-head">
               <strong>Portfolio Summary</strong>
-              <span>{autoMode === 'live' ? 'Live capital snapshot' : selectedShadowProfile?.name ?? 'Shadow snapshot'}</span>
+              <span>{autoMode === 'live'
+                ? (livePortfolioData?.source === 'binance' && livePortfolioData.lastSyncAt ? `Binance · synced ${entryTime(livePortfolioData.lastSyncAt)}` : 'Live capital snapshot')
+                : selectedShadowProfile?.name ?? 'Shadow snapshot'}</span>
             </div>
             <div className="trade-extremes-row trade-extremes-row-top">
               <button type="button" className="trade-extreme-card">
