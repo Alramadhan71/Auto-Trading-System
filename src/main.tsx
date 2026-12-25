@@ -7794,7 +7794,7 @@ function DashboardPage({
     const now = Date.now();
     setDemoSettings(prev => {
       const next = { ...prev };
-      for (const experiment of demoExperiments) {
+      for (const [index, experiment] of demoExperiments.entries()) {
         const cfg = demoSettingsFor(prev, experiment.id);
         const last = cfg.runs[cfg.runs.length - 1];
         const isRunning = !!last && last.to === undefined;
@@ -7806,7 +7806,8 @@ function DashboardPage({
           scope: 'all',
           coins: [],
           timeframes: [],
-          strategyIds: stats.map(item => item.strategyId),
+          // Start distributes one strategy per page, in order; Stop keeps each page's strategy.
+          strategyIds: on && stats.length ? [stats[index % stats.length].strategyId] : cfg.strategyIds,
           runs
         };
       }
@@ -8004,7 +8005,7 @@ function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onO
     const equity = account?.equityUsdt ?? starting;
     // A page that selects exactly one strategy shows that strategy's name as its title.
     const single = cfg.strategyIds.length === 1 ? stats.find(item => item.strategyId === cfg.strategyIds[0])?.name : undefined;
-    return { experiment, account, rows, cfg, running, equity, netPct: (equity - starting) / starting * 100, title: single ?? experiment.name };
+    return { experiment, account, rows, cfg, running, equity, netPct: (equity - starting) / starting * 100, title: running && single ? single : experiment.name };
   }), [experiments, demoAccounts, demoSettings, stats]);
   const signedPct = (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`;
   const signedUsd = (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(2)} USDT`;
@@ -8017,7 +8018,7 @@ function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onO
   return <section className="simulation-compare-panel">
     <div className="section-title compact dashboard-section-title"><h2>Overview</h2></div>
     <div className="demo-overview-controls">
-      <button type="button" className="demo-control-button" onClick={() => onToggleAll(!allRunning)}>{allRunning ? 'Stop all' : 'Start all'}</button>
+      <button type="button" className={`demo-start-all ${allRunning ? 'stop' : 'start'}`} onClick={() => onToggleAll(!allRunning)}>{allRunning ? 'Stop all' : 'Start all'}</button>
     </div>
     <div className="simulation-compare-grid">
       {cards.map(({ experiment, account, rows, cfg, running, equity, netPct, title }) => {
@@ -8052,7 +8053,6 @@ function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onO
           </dl>
           <div className="sim-card-chips">
             <span className="sim-chip">{coinLabel}</span>
-            <span className="sim-chip">{strategyLabelFor(cfg.strategyIds)}</span>
           </div>
         </article>;
       })}

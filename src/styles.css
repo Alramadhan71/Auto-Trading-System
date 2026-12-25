@@ -24937,3 +24937,17 @@ body,
 .sim-card-lines div { display: flex; justify-content: space-between; gap: 10px; }
 .sim-card-lines dt { color: var(--soft-text); }
 .sim-card-lines dd { margin: 0; font-weight: 600; }
+
+/* ===== Demo overview: Start all / Stop all button and running cards ===== */
+.demo-start-all { display: inline-flex; align-items: center; gap: 9px; padding: 10px 20px 10px 16px; border-radius: 10px; border: 1px solid transparent; font-family: inherit; font-weight: 700; font-size: 14px; color: #04140c; background: linear-gradient(180deg, #3ee68a 0%, #22c46f 100%); box-shadow: 0 1px 0 rgba(255, 255, 255, 0.25) inset, 0 6px 18px -6px rgba(34, 196, 111, 0.55); cursor: pointer; transition: transform 0.15s, box-shadow 0.2s, filter 0.2s; }
+.demo-start-all::before { content: ""; width: 0; height: 0; border-left: 8px solid currentColor; border-top: 5px solid transparent; border-bottom: 5px solid transparent; }
+.demo-start-all:hover { filter: brightness(1.06); box-shadow: 0 1px 0 rgba(255, 255, 255, 0.25) inset, 0 10px 24px -6px rgba(34, 196, 111, 0.65); }
+.demo-start-all:active { transform: scale(0.97); }
+.demo-start-all.stop { color: #fff; background: linear-gradient(180deg, #ff6b78 0%, #e23a4b 100%); box-shadow: 0 1px 0 rgba(255, 255, 255, 0.25) inset, 0 6px 18px -6px rgba(226, 58, 75, 0.6); }
+.demo-start-all.stop:hover { box-shadow: 0 1px 0 rgba(255, 255, 255, 0.25) inset, 0 10px 24px -6px rgba(226, 58, 75, 0.7); }
+.demo-start-all.stop::before { width: 9px; height: 9px; border: 0; border-radius: 2px; background: currentColor; }
+.simulation-compare-card.is-running { border-color: color-mix(in srgb, var(--success) 40%, var(--border)); }
+.sim-card-head em { display: inline-flex; align-items: center; gap: 7px; font-style: normal; font-size: 12px; font-weight: 700; padding: 4px 11px; border-radius: 999px; border: 1px solid var(--border); color: var(--soft-text); white-space: nowrap; }
+.sim-card-head em::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--soft-text); opacity: 0.5; }
+.sim-card-head em.live { color: var(--success); border-color: color-mix(in srgb, var(--success) 55%, transparent); }
+.sim-card-head em.live::before { background: var(--success); opacity: 1; box-shadow: 0 0 6px var(--success); }
