@@ -5109,6 +5109,10 @@ function AutoTradePage({
     const autoSaveKey = JSON.stringify({
       venueMode,
       liveExecutionMode,
+      liveStrategyScope,
+      liveStrategyId,
+      liveCoinScope,
+      liveCoin,
       riskPerTrade,
       maxTrades,
       customOpenTradeLimit,
@@ -6935,7 +6939,7 @@ function AutoTradePage({
                 <h3>Strategy and coins</h3>
                 <div className="live-rules-row">
                   <div className="live-rules-name">Strategy<small>One strategy or all enabled</small></div>
-                  <div className="live-rules-control">
+                  <div className="live-rules-control ar-strategy-control">
                     <LedgerOptionDropdown<string>
                       label="Strategy"
                       value={liveStrategyScope === 'single' ? liveStrategyId : 'all'}
@@ -6955,7 +6959,7 @@ function AutoTradePage({
                 </div>
                 <div className="live-rules-row">
                   <div className="live-rules-name">Coins<small>One coin or all coins</small></div>
-                  <div className="live-rules-control">
+                  <div className="live-rules-control ar-coin-control">
                     <LedgerOptionDropdown<'single' | 'all'>
                       label="Coins"
                       value={liveCoinScope}
