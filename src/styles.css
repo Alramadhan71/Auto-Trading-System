@@ -24799,9 +24799,15 @@ body,
 
 /* ---- Access page v2 (real data only) ---- */
 .access-v2 { background: transparent; }
-.access-v2-head { display: flex; justify-content: space-between; align-items: flex-end; padding-bottom: 14px; border-bottom: 1px solid rgba(169, 187, 207, 0.16); margin-bottom: 14px; }
-.access-v2-eyebrow { display: block; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: #8fa0b5; }
-.access-v2-head h2 { margin: 6px 0 0; font-size: 24px; }
+.admin-personal-panel.access-v2 { padding: 18px 20px; }
+.access-v2-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; padding-bottom: 14px; border-bottom: 1px solid rgba(169, 187, 207, 0.16); margin-bottom: 14px; }
+.access-v2-eyebrow { display: block; font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: #8fa0b5; margin-bottom: 6px; }
+.access-v2-head h2 { margin: 0; font-size: 24px; font-weight: 700; }
+.access-v2-who { font-size: 12px; color: #8fa0b5; padding-bottom: 3px; white-space: nowrap; }
+.access-v2-who b { color: #e6edf5; font-weight: 600; }
+.access-v2-actions .access-v2-btn { height: 36px; padding: 0 16px; border-radius: 10px; font-size: 13px; font-weight: 600; border: 1px solid rgba(169, 187, 207, 0.22); background: #0d1622; color: #e6edf5; min-width: 110px; }
+.access-v2-actions .access-v2-btn.primary { background: #3b82f6; border-color: #3b82f6; color: #fff; }
+.access-v2-actions .access-v2-btn:disabled { opacity: .6; }
 .access-v2-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 14px; }
 .access-v2-summary article { background: #02060b; border: 1px solid rgba(169, 187, 207, 0.16); border-radius: 10px; padding: 14px 16px; }
 .access-v2-summary span { display: block; font-size: 12px; color: #8fa0b5; }
@@ -24817,7 +24823,6 @@ body,
 .access-v2-kv { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-bottom: 1px solid rgba(169, 187, 207, 0.16); font-size: 14px; }
 .access-v2-kv span { color: #8fa0b5; }
 .access-v2-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
-.access-v2-actions button { height: 38px; }
 .access-v2-switch { height: 28px; width: 64px; border-radius: 999px; border: 1px solid rgba(169, 187, 207, 0.3); background: #0d1622; position: relative; color: #8fa0b5; font-size: 11px; display: flex; align-items: center; padding: 0 8px; justify-content: flex-end; }
 .access-v2-switch i { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #8fa0b5; transition: left .2s; }
 .access-v2-switch.on { border-color: rgba(34, 197, 94, .5); background: rgba(34, 197, 94, .15); color: #22c55e; justify-content: flex-start; padding: 0 8px; }

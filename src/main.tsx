@@ -7448,7 +7448,7 @@ function AutoTradePage({
               <span className="access-v2-eyebrow">Settings · Access</span>
               <h2>Admin Access</h2>
             </div>
-            <span className="nav-badge subtle">{adminUsername || 'admin'}</span>
+            <span className="access-v2-who">Signed in as <b>{adminUsername || 'admin'}</b></span>
           </div>
           <div className="access-v2-summary">
             <article><span>Password</span><strong className={adminPasswordProtected ? 'good' : 'warn'}>{adminPasswordProtected ? 'Protected' : 'Not set'}</strong></article>
@@ -7468,6 +7468,7 @@ function AutoTradePage({
               <div className="access-v2-actions">
                 <button
                   type="button"
+                  className="access-v2-btn"
                   onClick={() => (adminTelegramMeta.action === 'test'
                     ? runTelegramLinkTest('ADMIN', adminUsername || adminName || 'Admin', adminTelegram)
                     : openTelegramBot(adminTelegram))}
@@ -7477,7 +7478,7 @@ function AutoTradePage({
                 </button>
                 <button
                   type="button"
-                  className="ghost"
+                  className="access-v2-btn primary"
                   onClick={() => runTelegramLinkTest('ADMIN', adminUsername || adminName || 'Admin', adminTelegram)}
                   disabled={telegramActionBusyId === 'ADMIN'}
                 >
