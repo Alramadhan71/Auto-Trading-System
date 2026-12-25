@@ -1147,6 +1147,72 @@ let futuresSymbols: SymbolInfo[] = [];
 let futuresTickers = new Map<string, PriceTicker>();
 const SUPPORTED_TIMEFRAMES: Timeframe[] = ['1m', '5m', '10m', '15m', '1h', '2h', '4h', '1d'];
 const DEFAULT_SELECTED_TIMEFRAMES: Timeframe[] = [...SUPPORTED_TIMEFRAMES];
+// Demo accounts: five isolated paper accounts. Each starts with its own capital, holds one trade at a time,
+// takes the next matching spot signal once it is flat, and keeps its own settings (synced from the Demo page).
+// They never touch the shared signal list, the Spot & Futures ledger or Binance.
+const DEMO_PROFILE_COUNT = 5;
+const DEMO_STARTING_USDT = 1000;
+const DEMO_ROUND_TRIP_FEE_PCT = 0.2;
+type DemoAccountSettings = { scope: 'single' | 'all'; coins: string[]; timeframes: Timeframe[]; strategyIds: string[]; running: boolean };
+type DemoAccountTrade = {
+  id: number;
+  signalId: number;
+  symbol: string;
+  timeframe: Timeframe;
+  strategyId: string;
+  side: Side;
+  entry: number;
+  stopLoss: number;
+  takeProfit: number;
+  plannedExitAt?: number;
+  openedAt: number;
+  status: 'OPEN' | 'WIN' | 'LOSS';
+  closedAt?: number;
+  closePrice?: number;
+  pnlPct?: number;
+};
+type DemoAccount = {
+  profileId: number;
+  startingUsdt: number;
+  balanceUsdt: number;
+  settings: DemoAccountSettings;
+  trades: DemoAccountTrade[];
+  updatedAt: number;
+};
+function defaultDemoAccountSettings(): DemoAccountSettings {
+  return { scope: 'single', coins: ['BTCUSDT'], timeframes: ['1m'], strategyIds: ['scalp-breakout-20'], running: false };
+}
+function sanitizeDemoAccountSettings(input: unknown): DemoAccountSettings {
+  const body = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
+  const names = (value: unknown, max: number) => Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0).slice(0, max)
+    : [];
+  return {
+    scope: body.scope === 'all' ? 'all' : 'single',
+    coins: names(body.coins, 500),
+    timeframes: names(body.timeframes, 8).filter((item): item is Timeframe => SUPPORTED_TIMEFRAMES.includes(item as Timeframe)),
+    strategyIds: names(body.strategyIds, 100),
+    running: body.running === true
+  };
+}
+function ensureDemoAccounts(saved: unknown): DemoAccount[] {
+  const list = Array.isArray(saved) ? saved as Partial<DemoAccount>[] : [];
+  return Array.from({ length: DEMO_PROFILE_COUNT }, (_, index) => {
+    const profileId = index + 1;
+    const found = list.find(item => item?.profileId === profileId);
+    const balance = Number(found?.balanceUsdt);
+    const savedTrades = found?.trades;
+    return {
+      profileId,
+      startingUsdt: DEMO_STARTING_USDT,
+      balanceUsdt: Number.isFinite(balance) && balance >= 0 ? balance : DEMO_STARTING_USDT,
+      settings: found?.settings ? sanitizeDemoAccountSettings(found.settings) : defaultDemoAccountSettings(),
+      trades: Array.isArray(savedTrades) ? savedTrades : [],
+      updatedAt: Number(found?.updatedAt) || Date.now()
+    };
+  });
+}
+let demoAccounts: DemoAccount[] = ensureDemoAccounts(undefined);
 let selectedStrategies = new Set<string>();
 let selectedTimeframes = new Set<Timeframe>(DEFAULT_SELECTED_TIMEFRAMES);
 let selectedExitModes = new Set<ExitMode>(['strategy-defined']);
@@ -4366,6 +4432,7 @@ function loadState() {
   signals.push(...(data.signals ?? []).filter(signal => signal.openedAt >= signalRetentionStart).map(signal => ({ ...signal })));
   executionSignals.push(...(data.executionSignals ?? data.signals ?? []).filter(signal => signal.openedAt >= signalRetentionStart).map(signal => ({ ...signal })));
   notifications.push(...(data.notifications ?? []));
+  demoAccounts = ensureDemoAccounts((data as { demoAccounts?: unknown }).demoAccounts);
   let repairedState = false;
   // Trial mode: every enabled strategy is selected, including ones added later.
   selectedStrategies = new Set(strategies.map(strategy => strategy.id));
@@ -4546,7 +4613,8 @@ function buildStatePayload() {
     selectedMarketScope,
     liveExecutionRules,
     ledgerSimulationSettings,
-    telegramRuntimeSettings
+    telegramRuntimeSettings,
+    demoAccounts
   };
 }
 
@@ -7139,6 +7207,7 @@ async function scanMarket() {
     const publishCandidate = async (candidate: SignalCandidate) => {
       stageLedgerSelectionCandidate(candidate);
       signals.unshift(candidate.signal);
+      offerSignalToDemoAccounts(candidate.signal);
       invalidateComputedCaches();
       saveState();
       broadcast('signal', candidate.signal);
@@ -7364,7 +7433,79 @@ async function resetPrivateTelegramWebhook() {
   }
 }
 
+// Called for every new signal. Only spot signals are offered; a profile takes one only while it is running and flat.
+function offerSignalToDemoAccounts(signal: TradeSignal) {
+  if (signal.market !== 'spot' || signal.status !== 'OPEN') return;
+  let changed = false;
+  for (const account of demoAccounts) {
+    const { settings } = account;
+    if (!settings.running) continue;
+    if (account.trades.some(trade => trade.status === 'OPEN')) continue;
+    if (settings.scope === 'single' && settings.coins[0] && signal.symbol !== settings.coins[0]) continue;
+    if (settings.timeframes.length > 0 && !settings.timeframes.includes(signal.timeframe)) continue;
+    if (settings.strategyIds.length > 0 && !settings.strategyIds.includes(signal.strategyId)) continue;
+    account.trades.push({
+      id: signal.id,
+      signalId: signal.id,
+      symbol: signal.symbol,
+      timeframe: signal.timeframe,
+      strategyId: signal.strategyId,
+      side: signal.side,
+      entry: signal.entry,
+      stopLoss: signal.stopLoss,
+      takeProfit: signal.takeProfit,
+      plannedExitAt: signal.plannedExitAt,
+      openedAt: signal.openedAt,
+      status: 'OPEN'
+    });
+    account.updatedAt = Date.now();
+    changed = true;
+  }
+  if (changed) saveState();
+}
+
+// Checks each open demo trade against live spot prices: stop, target, or planned exit time.
+function updateDemoAccounts() {
+  let changed = false;
+  for (const account of demoAccounts) {
+    const trade = account.trades.find(item => item.status === 'OPEN');
+    if (!trade) continue;
+    const price = tickers.get(trade.symbol)?.price;
+    if (!price || !Number.isFinite(price)) continue;
+    const hitStop = trade.side === 'LONG' ? price <= trade.stopLoss : price >= trade.stopLoss;
+    const hitTarget = trade.side === 'LONG' ? price >= trade.takeProfit : price <= trade.takeProfit;
+    const timedOut = trade.plannedExitAt !== undefined && Date.now() >= trade.plannedExitAt;
+    if (!hitStop && !hitTarget && !timedOut) continue;
+    closeDemoAccountTrade(account, trade, hitStop ? trade.stopLoss : hitTarget ? trade.takeProfit : price);
+    changed = true;
+  }
+  if (changed) saveState();
+}
+
+function closeDemoAccountTrade(account: DemoAccount, trade: DemoAccountTrade, exitPrice: number) {
+  const netPct = percent(trade.entry, exitPrice, trade.side) - DEMO_ROUND_TRIP_FEE_PCT;
+  trade.status = netPct >= 0 ? 'WIN' : 'LOSS';
+  trade.closePrice = exitPrice;
+  trade.closedAt = Date.now();
+  trade.pnlPct = netPct;
+  account.balanceUsdt *= 1 + netPct / 100;
+  account.updatedAt = Date.now();
+}
+
+function demoAccountView(account: DemoAccount) {
+  return {
+    ...account,
+    trades: account.trades.map(trade => {
+      if (trade.status !== 'OPEN') return trade;
+      const markPrice = tickers.get(trade.symbol)?.price;
+      const livePnlPct = markPrice && markPrice > 0 ? percent(trade.entry, markPrice, trade.side) - DEMO_ROUND_TRIP_FEE_PCT : 0;
+      return { ...trade, markPrice, livePnlPct };
+    })
+  };
+}
+
 function updateOpenSignals() {
+  updateDemoAccounts();
   for (const signal of signals.filter(s => s.status === 'OPEN' && (countsInLedgerSimulation(s) || countsInStrategyLedger(s)))) {
     const ticker = (signal.market === 'futures' ? futuresTickers : tickers).get(signal.symbol);
     if (!ticker) continue;
@@ -8404,34 +8545,31 @@ app.get('/api/portfolio/live-ledger', requireAuth, async (req, res) => {
     res.status(500).json({ ok: false, message: error instanceof Error ? error.message : 'Unable to build live portfolio ledger.' });
   }
 });
-// Permanently deletes demo (spot, paper) trades selected by one demo profile, open ones included:
-// an open demo trade is removed, so it stops being tracked. Real Binance-accepted execution records are never touched.
-app.post('/api/demo/reset', requireAdmin, (req, res) => {
-  const raw = Array.isArray(req.body?.ids) ? req.body.ids : [];
-  if (raw.length > 5000) return res.status(400).json({ ok: false, error: 'Too many trades in one reset.' });
-  const ids = new Set<number>(raw.map((value: unknown) => Number(value)).filter((value: number) => Number.isFinite(value)));
-  if (ids.size === 0) return res.json({ ok: true, deleted: 0, keptLive: 0 });
-
-  let deleted = 0;
-  let keptLive = 0;
-  for (let index = executionSignals.length - 1; index >= 0; index -= 1) {
-    const record = executionSignals[index];
-    const sourceId = record.sourceSignalId ?? record.id;
-    if (!ids.has(sourceId)) continue;
-    if (record.executionStatus === 'live_accepted') { keptLive += 1; continue; }
-    executionSignals.splice(index, 1);
-  }
-  for (let index = signals.length - 1; index >= 0; index -= 1) {
-    const signal = signals[index];
-    if (!ids.has(signal.id) || signal.market === 'futures') continue;
-    signals.splice(index, 1);
-    deleted += 1;
-  }
-  if (deleted > 0 || keptLive > 0) {
-    invalidateComputedCaches();
-    saveState();
-  }
-  res.json({ ok: true, deleted, keptLive });
+function findDemoAccount(profileId: unknown) {
+  const id = Number(profileId);
+  return demoAccounts.find(account => account.profileId === id);
+}
+app.get('/api/demo/accounts', (_req, res) => {
+  res.json({ accounts: demoAccounts.map(demoAccountView) });
+});
+// Demo profile settings, synced from the Demo page (admin only).
+app.put('/api/demo/accounts/:profileId/settings', requireAdmin, (req, res) => {
+  const account = findDemoAccount(req.params.profileId);
+  if (!account) return res.status(404).json({ ok: false, message: 'Unknown demo profile.' });
+  account.settings = sanitizeDemoAccountSettings(req.body);
+  account.updatedAt = Date.now();
+  saveState();
+  res.json({ ok: true, settings: account.settings });
+});
+// Resets one demo profile to its starting capital and clears its trades. An open trade is dropped.
+app.post('/api/demo/accounts/:profileId/reset', requireAdmin, (req, res) => {
+  const account = findDemoAccount(req.params.profileId);
+  if (!account) return res.status(404).json({ ok: false, message: 'Unknown demo profile.' });
+  account.balanceUsdt = account.startingUsdt;
+  account.trades = [];
+  account.updatedAt = Date.now();
+  saveState();
+  res.json({ ok: true });
 });
 app.post('/api/live-rules', requireAdmin, (req, res) => {
   const requested = req.body ?? {};
