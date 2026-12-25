@@ -4127,7 +4127,7 @@ function BacktestPanel() {
   return <section className="panel backtest-panel">
     <div className="section-title"><h2>Strategy Backtest</h2><p>Spot only. Ranked by return: full capital per trade, compounding trade by trade. Fees and slippage included.</p></div>
     <div className="backtest-form">
-      <LedgerOptionDropdown label="Coins" value={scope} options={[{ value: 'single', label: 'One coin' }, { value: 'universe', label: 'All 50 coins' }]} onChange={setScope} />
+      <AutoTradeOptionDropdown label="Coins" value={scope} options={[{ value: 'single', label: 'One coin' }, { value: 'universe', label: 'All 50 coins' }]} onChange={setScope} />
       {scope === 'single'
         ? <BacktestSymbolPicker value={symbol} options={catalog} onChange={setSymbol} />
         : <div className="backtest-coins-field"><span className="backtest-select-label">Coins in this run</span><BacktestCoinsPicker coins={universe} /></div>}
@@ -4146,7 +4146,7 @@ function BacktestPanel() {
     {job?.result && <p className="backtest-note">{job.status === 'done' ? 'Final results' : 'Partial results, still running'} · Coins used: {job.result.coins.length}{job.result.failedCoins ? ` · skipped (no data): ${job.result.failedCoins}` : ''}</p>}
     {selectedRow && <BacktestTopCards row={selectedRow} base={base} />}
     {job?.status === 'done' && selectedRow && <BacktestTradesDetail
-      selector={<LedgerOptionDropdown<string>
+      selector={<AutoTradeOptionDropdown<string>
         label="Showing trades for"
         value={rowKey(selectedRow)}
         options={(rows ?? []).map(row => ({ value: rowKey(row), label: `${row.strategyName} · ${row.timeframe} · ${periodLabel(row.days)}` }))}
@@ -7016,7 +7016,7 @@ function AutoTradePage({
                 <div className="live-rules-row">
                   <div className="live-rules-name">Strategy<small>One strategy or all enabled</small></div>
                   <div className="live-rules-control ar-strategy-control">
-                    <LedgerOptionDropdown<string>
+                    <AutoTradeOptionDropdown<string>
                       label="Strategy"
                       value={liveStrategyScope === 'single' ? liveStrategyId : 'all'}
                       options={[
@@ -7036,7 +7036,7 @@ function AutoTradePage({
                 <div className="live-rules-row">
                   <div className="live-rules-name">Coins<small>One coin or all coins</small></div>
                   <div className="live-rules-control ar-coin-control">
-                    <LedgerOptionDropdown<'single' | 'all'>
+                    <AutoTradeOptionDropdown<'single' | 'all'>
                       label="Coins"
                       value={liveCoinScope}
                       options={[{ value: 'single', label: 'One coin' }, { value: 'all', label: 'All coins' }]}
@@ -8062,7 +8062,7 @@ function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onO
   </section>;
 }
 
-function LedgerOptionDropdown<T extends string>({
+function AutoTradeOptionDropdown<T extends string>({
   label,
   value,
   options,
@@ -8806,7 +8806,7 @@ function DemoProfileView({ name, pageId, account, rows, settings, onSettingsChan
         <small className="demo-settings-note">{`Starts at ${starting.toLocaleString('en-US')} USDT · one trade at a time, full capital per trade`}</small>
       </div>
       <div className="backtest-form">
-        <LedgerOptionDropdown<'single' | 'all'> label="Coins" value={settings.scope} options={[{ value: 'single', label: 'One coin' }, { value: 'all', label: 'All coins' }]} onChange={scope => onSettingsChange({ scope })} />
+        <AutoTradeOptionDropdown<'single' | 'all'> label="Coins" value={settings.scope} options={[{ value: 'single', label: 'One coin' }, { value: 'all', label: 'All coins' }]} onChange={scope => onSettingsChange({ scope })} />
         {settings.scope === 'single'
           ? <BacktestSymbolPicker value={settings.coins[0] ?? 'BTCUSDT'} options={coinOptions} onChange={symbol => onSettingsChange({ coins: [symbol] })} />
           : <BacktestCoinsPicker coins={coinOptions} />}

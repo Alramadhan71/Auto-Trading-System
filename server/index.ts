@@ -3634,38 +3634,18 @@ async function evaluateExecutionCandidate(signal: TradeSignal) {
   const failedRules: string[] = [];
   const symbolRules = getSymbolRules(signal.symbol, signal.market);
   const exchangeMinNotional = symbolRules?.minNotional ?? (signal.market === 'futures' ? 5 : 5);
-  const riskControlUntil = futuresRiskControlCooldown.get(signal.symbol) ?? 0;
-  if (signal.market === 'futures' && riskControlUntil > Date.now()) failedRules.push('Binance Symbol Risk Control');
-  if (riskControlUntil && riskControlUntil <= Date.now()) futuresRiskControlCooldown.delete(signal.symbol);
-  if (rules.ruleToggles.tradingVenue && rules.venueMode !== 'both' && signal.market !== rules.venueMode) failedRules.push('Trading Venue');
   if (signal.market === 'spot' && signal.side !== 'LONG') failedRules.push('Allowed Direction');
   if (rules.strategyScope === 'single' && rules.strategyId && signal.strategyId !== rules.strategyId) failedRules.push('Strategy Filter');
   if (rules.coinScope === 'single' && rules.coin && signal.symbol !== rules.coin) failedRules.push('Coin Filter');
-  if (signal.market === 'futures' && rules.ruleToggles.allowedDirection && rules.allowedDirection === 'long-only' && signal.side !== 'LONG') failedRules.push('Allowed Direction');
-  if (signal.market === 'futures' && rules.ruleToggles.allowedDirection && rules.allowedDirection === 'short-only' && signal.side !== 'SHORT') failedRules.push('Allowed Direction');
-  const rankedStrategyIds = getRankedStrategyIds();
-  const allowedStrategyIds = rules.executionSource === 'best-single'
-    ? new Set(rankedStrategyIds.slice(0, 1))
-    : rules.executionSource === 'top-2'
-      ? new Set(rankedStrategyIds.slice(0, 2))
-      : rules.executionSource === 'top-4'
-        ? new Set(selectedStrategies)
-        : new Set(selectedStrategies);
-  if (rules.ruleToggles.executionSource && allowedStrategyIds.size > 0 && !allowedStrategyIds.has(signal.strategyId)) failedRules.push('Execution Source');
   const openSignals = executionSignals.filter(item =>
     item.status === 'OPEN'
     && item.market === signal.market
     && countsAsOpenExecution(item.executionStatus)
   );
-  if (openSignals.some(item => item.symbol === signal.symbol)) failedRules.push('Symbol Already Open');
+
   const unlimitedOpenTrades = rules.maxTrades >= 999;
   if (rules.ruleToggles.openTradeLimit && !unlimitedOpenTrades && openSignals.length >= rules.maxTrades) failedRules.push('Open Trade Limit');
-  const rewardMultiple = signal.riskPct > 0 ? signal.expectedProfitPct / signal.riskPct : Infinity;
-  if (rules.ruleToggles.minRiskReward && rewardMultiple < getRiskRewardMultiplier(rules.minRiskReward, rules.customRiskReward)) failedRules.push('Minimum Risk/Reward');
-  for (const note of signal.entryQualityRejectNotes ?? []) failedRules.push(note);
-  if (typeof signal.entryQualityScore === 'number' && signal.entryQualityScore < ENTRY_QUALITY_ACCEPT_SCORE) {
-    failedRules.push(`Quality score ${signal.entryQualityScore} below ${ENTRY_QUALITY_ACCEPT_SCORE}`);
-  }
+
   if (!symbolRules || symbolRules.status !== 'TRADING') {
     failedRules.push(signal.market === 'spot' ? 'Spot symbol is not tradable on Binance.' : 'Futures symbol is not tradable on Binance.');
   }
@@ -3683,16 +3663,14 @@ async function evaluateExecutionCandidate(signal: TradeSignal) {
       : wallet.futuresAvailableUsdt * leverage;
     capital = signal.market === 'spot' ? wallet.totalValueUsdt : wallet.futuresTotalUsdt;
     availableCapital = Math.max(0, executableCapital);
-    if (rules.ruleToggles.cashReserve && availableCapital <= 0) failedRules.push('Cash Reserve %');
+
     const affordableSlots = Math.max(0, Math.floor(availableCapital / exchangeMinNotional));
     const configuredSlots = unlimitedOpenTrades ? affordableSlots : Math.min(rules.maxTrades, affordableSlots);
     const effectiveMaxTrades = Math.max(0, configuredSlots);
     if (rules.ruleToggles.openTradeLimit && affordableSlots <= openSignals.length) failedRules.push('Open Trade Limit');
     const liveSlotCount = Math.max(1, effectiveMaxTrades - openSignals.length);
-    const riskSizedNotional = signal.riskPct > 0 ? (capital * (rules.riskPerTrade / 100)) / (signal.riskPct / 100) : availableCapital / liveSlotCount;
     const slotNotional = availableCapital / liveSlotCount;
-    orderNotional = Math.max(0, Math.min(availableCapital, rules.allocationMethod === 'equal' ? slotNotional : riskSizedNotional));
-    if (rules.ruleToggles.riskPerTrade && !(orderNotional > 0)) failedRules.push('Risk Per Trade %');
+    orderNotional = Math.max(0, Math.min(availableCapital, slotNotional));
   }
   if (isTestMode) {
     const exchangeFloor = exchangeMinNotional;
