@@ -4341,11 +4341,12 @@ function AutoTradePage({
   const [livePortfolioSummary, setLivePortfolioSummary] = useState<LivePortfolioSummaryResponse | null>(null);
   const [livePortfolioData, setLivePortfolioData] = useState<LivePortfolioLedgerResponse | null>(null);
   const [binanceSpotHistory, setBinanceSpotHistory] = useState<BinanceSpotHistoryResponse | null>(null);
+  const [tradeHistoryTab, setTradeHistoryTab] = useState<'binance' | 'bot'>('binance');
   const [livePortfolioLoading, setLivePortfolioLoading] = useState(false);
   const liveRulesAutoSaveReadyRef = useRef(false);
   const liveRulesAutoSaveTimerRef = useRef<number | null>(null);
   const lastAutoSavedRulesKeyRef = useRef('');
-  const [hideSmallBinanceAssets, setHideSmallBinanceAssets] = useState(() => readAutoTradeSetting('autoTrade.hideSmallBinanceAssets', 'true') !== 'false');
+  const [hideSmallBinanceAssets, setHideSmallBinanceAssets] = useState(() => readAutoTradeSetting('autoTrade.hideSmallBinanceAssets', 'false') === 'true');
   const [focusedPortfolioTradeId, setFocusedPortfolioTradeId] = useState<number | null>(null);
   const [portfolioTradesRange, setPortfolioTradesRange] = useState<PerformanceRange>('all');
   const [portfolioTradesCustomFrom, setPortfolioTradesCustomFrom] = useState(() => toDateInput(Date.now() - 29 * 24 * 60 * 60 * 1000));
@@ -7064,22 +7065,31 @@ function AutoTradePage({
           {portfolioWorkspaceTab === 'summary' && autoMode === 'live' && binanceConnection.saved && <section className="portfolio-card binance-holdings-section">
             <div className="portfolio-card-head">
               <strong>Holdings</strong>
-              <span>{binanceWallet.updatedAt ? `Binance · ${entryTime(binanceWallet.updatedAt)}` : 'Reading Binance'}</span>
+              <div className="binance-holdings-controls">
+                <span>{binanceWallet.updatedAt ? `Binance · ${entryTime(binanceWallet.updatedAt)}` : 'Reading Binance'}</span>
+                {hideSmallBinanceAssets && hiddenBinanceBalanceCount > 0 && <span className="binance-holdings-hidden">{`${hiddenBinanceBalanceCount} hidden`}</span>}
+                <button type="button" className={`binance-holdings-toggle ${hideSmallBinanceAssets ? 'active' : ''}`} onClick={() => setHideSmallBinanceAssets(value => !value)}>Hide assets &lt;1 USD</button>
+              </div>
             </div>
             {visibleBinanceBalances.length > 0
               ? <div className="binance-holdings-list">
+                <div className="binance-holdings-row head"><span>Asset</span><span>Amount</span><span>Value (USDT)</span><span>24h</span></div>
                 {visibleBinanceBalances.map(balance => <div key={balance.asset} className="binance-holdings-row">
                   <strong>{balance.asset}</strong>
-                  <span>{`${fmt(balance.total)} ${balance.asset}`}</span>
-                  <span>{`${fmtMoney(balance.valueUsdt)} USDT`}</span>
+                  <span>{fmt(balance.total)}</span>
+                  <span>{fmtMoney(balance.valueUsdt)}</span>
                   <span className={balance.change24hPct >= 0 ? 'good' : 'bad'}>{`${balance.change24hPct >= 0 ? '+' : ''}${balance.change24hPct.toFixed(2)}%`}</span>
                 </div>)}
               </div>
               : <p className="binance-holdings-empty">{binanceWallet.ok ? 'No assets above 1 USD.' : 'Binance wallet is not readable right now.'}</p>}
           </section>}
-          {portfolioWorkspaceTab === 'ledger' && autoMode === 'live' && binanceConnection.saved && <section className="portfolio-card binance-spot-history">
+          {portfolioWorkspaceTab === 'ledger' && autoMode === 'live' && binanceConnection.saved && <div className="th-tabs">
+            <button type="button" className={tradeHistoryTab === 'binance' ? 'on' : ''} onClick={() => setTradeHistoryTab('binance')}>Binance spot</button>
+            <button type="button" className={tradeHistoryTab === 'bot' ? 'on' : ''} onClick={() => setTradeHistoryTab('bot')}>Bot trades</button>
+          </div>}
+          {portfolioWorkspaceTab === 'ledger' && autoMode === 'live' && binanceConnection.saved && tradeHistoryTab === 'binance' && <section className="portfolio-card binance-spot-history">
             <div className="portfolio-card-head">
-              <strong>Binance Spot Trades</strong>
+              <strong>Binance spot trades</strong>
               <span>{binanceSpotHistory?.syncing ? 'Syncing…' : binanceSpotHistory?.lastSyncAt ? `Synced ${entryTime(binanceSpotHistory.lastSyncAt)}` : 'Not synced yet'}</span>
             </div>
             {binanceSpotHistory?.lastError && <small className="binance-holdings-empty">{binanceSpotHistory.lastError}</small>}
@@ -7098,9 +7108,9 @@ function AutoTradePage({
               </div>
               : <p className="binance-holdings-empty">No spot trades synced yet.</p>}
           </section>}
-          {portfolioWorkspaceTab === 'ledger' && <section className="portfolio-card portfolio-ledger-section">
+          {portfolioWorkspaceTab === 'ledger' && (autoMode !== 'live' || !binanceConnection.saved || tradeHistoryTab === 'bot') && <section className="portfolio-card portfolio-ledger-section">
             <div className="portfolio-card-head">
-              <strong>Trade History</strong>
+              <strong>{autoMode === 'live' ? 'Bot trades' : 'Trade History'}</strong>
             </div>
             <div className="trade-extremes">
               <div className="trade-extremes-row trade-extremes-row-top">
