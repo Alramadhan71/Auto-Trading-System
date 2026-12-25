@@ -10147,7 +10147,7 @@ function TelegramSnapshotPage({ id }: { id: string }) {
       return found as UTCTimestamp;
     };
     const markers: { time: UTCTimestamp; position: 'belowBar' | 'aboveBar'; color: string; shape: 'arrowUp' | 'arrowDown'; text: string }[] = [
-      { time: candleAt(spec.openedAt), position: 'belowBar', color: gold, shape: 'arrowUp', text: `ENTRY ${fmtPrice(spec.entry)}` }
+      { time: candleAt(spec.openedAt), position: 'belowBar', color: gold, shape: 'arrowUp', text: '' }
     ];
     if (spec.closedAt && spec.closePrice) {
       const won = spec.status === 'WIN';
