@@ -8210,7 +8210,7 @@ function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onO
   const allRunning = marketCards.length > 0 && marketCards.every(card => card.running);
   return <section className="simulation-compare-panel">
     <div className="section-title compact dashboard-section-title"><h2>Overview</h2></div>
-    {resetMarket && <div className="theme-overlay" role="dialog" aria-modal="true">
+    {resetMarket && createPortal(<div className="confirm-overlay" role="dialog" aria-modal="true">
       <div className="theme-modal confirm-modal">
         <header>
           <div>
@@ -8235,7 +8235,7 @@ function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onO
           }}>{resetBusy ? 'Resetting...' : `Reset ${resetMarket === 'spot' ? 'Spot' : 'Futures'}`}</button>
         </div>
       </div>
-    </div>}
+    </div>, document.body)}
     <div className="demo-overview-controls">
       <button type="button" className={`demo-start-all ${allRunning ? 'stop' : 'start'}`} onClick={() => onToggleAll(!allRunning, market)}>{`${allRunning ? 'Stop' : 'Start'} ${market === 'spot' ? 'Spot' : 'Futures'}`}</button>
       <button type="button" className="demo-control-button" onClick={() => { setResetError(''); setResetMarket(market); }}>{`Reset ${market === 'spot' ? 'Spot' : 'Futures'}`}</button>
@@ -8996,7 +8996,7 @@ function DemoProfileView({ name, pageId, account, rows: allRows, settings, onSet
     }
   };
   return <section className="demo-profile">
-    {resetOpen && <div className="theme-overlay" role="dialog" aria-modal="true">
+    {resetOpen && <div className="confirm-overlay" role="dialog" aria-modal="true">
       <div className="theme-modal confirm-modal">
         <header>
           <div>
