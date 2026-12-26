@@ -1422,6 +1422,7 @@ type BinanceWalletSummary = {
   totalValueUsdt: number;
   futuresTotalUsdt: number;
   futuresAvailableUsdt: number;
+  futuresBalances?: BinanceWalletBalance[];
   pnl24hUsdt: number;
   pnl24hPct: number;
   balances: BinanceWalletBalance[];
@@ -2000,13 +2001,26 @@ async function readBinanceWalletSummary(): Promise<BinanceWalletSummary> {
   const pnl24hPct = previousValueUsdt > 0 ? (pnl24hUsdt / previousValueUsdt) * 100 : 0;
   let futuresTotalUsdt = 0;
   let futuresAvailableUsdt = 0;
+  let futuresBalances: BinanceWalletBalance[] = [];
   try {
-    const futuresAccount = await signedBinanceRequest<{ totalWalletBalance?: string; availableBalance?: string }>(BINANCE_FUTURES_REST, '/fapi/v3/account', credentials.apiKey, credentials.secretKey);
+    const futuresAccount = await signedBinanceRequest<{ totalWalletBalance?: string; availableBalance?: string; assets?: { asset: string; walletBalance?: string; availableBalance?: string }[] }>(BINANCE_FUTURES_REST, '/fapi/v3/account', credentials.apiKey, credentials.secretKey);
     futuresTotalUsdt = Number(futuresAccount.totalWalletBalance ?? 0);
     futuresAvailableUsdt = Number(futuresAccount.availableBalance ?? futuresAccount.totalWalletBalance ?? 0);
+    // Futures margin wallet: each asset's wallet balance, valued with the same spot prices.
+    futuresBalances = (futuresAccount.assets ?? [])
+      .map(item => {
+        const total = Number(item.walletBalance ?? 0);
+        const free = Number(item.availableBalance ?? total);
+        const asset = String(item.asset ?? '');
+        const priceRow = asset === 'USDT' ? { price: 1, changePct: 0 } : tickerMap.get(`${asset}USDT`) ?? { price: 0, changePct: 0 };
+        return { asset, free, locked: Math.max(0, total - free), total, priceUsdt: priceRow.price, valueUsdt: total * priceRow.price, change24hPct: priceRow.changePct };
+      })
+      .filter(balance => balance.total > 0)
+      .sort((left, right) => right.valueUsdt - left.valueUsdt || left.asset.localeCompare(right.asset));
   } catch {
     futuresTotalUsdt = 0;
     futuresAvailableUsdt = 0;
+    futuresBalances = [];
   }
 
   const payload = {
@@ -2017,6 +2031,7 @@ async function readBinanceWalletSummary(): Promise<BinanceWalletSummary> {
     totalValueUsdt,
     futuresTotalUsdt,
     futuresAvailableUsdt,
+    futuresBalances,
     pnl24hUsdt,
     pnl24hPct,
     balances
@@ -8325,6 +8340,130 @@ app.get('/api/binance/spot-history', requireAuth, (_req, res) => {
   });
 });
 
+// Binance futures trade history (USDT-M), synced the same way as the spot history.
+const BINANCE_FUTURES_HISTORY_FILE = path.join(DATA_DIR, 'binance-futures-history.json');
+type BinanceFuturesHistoryTrade = {
+  key: string;
+  symbol: string;
+  id: number;
+  orderId: number;
+  side: 'BUY' | 'SELL';
+  positionSide: string;
+  price: number;
+  qty: number;
+  quoteQty: number;
+  commission: number;
+  commissionAsset: string;
+  realizedPnl: number;
+  time: number;
+};
+type BinanceFuturesHistoryStore = { symbols: string[]; trades: BinanceFuturesHistoryTrade[]; lastSyncAt: number | null; lastError: string | null };
+function loadFuturesHistoryStore(): BinanceFuturesHistoryStore {
+  const empty: BinanceFuturesHistoryStore = { symbols: [], trades: [], lastSyncAt: null, lastError: null };
+  try {
+    const parsed = JSON.parse(fs.readFileSync(BINANCE_FUTURES_HISTORY_FILE, 'utf8')) as Partial<BinanceFuturesHistoryStore>;
+    return { ...empty, ...parsed, symbols: parsed.symbols ?? [], trades: parsed.trades ?? [] };
+  } catch {
+    return empty;
+  }
+}
+let futuresHistoryStore: BinanceFuturesHistoryStore = loadFuturesHistoryStore();
+function saveFuturesHistoryStore() {
+  const tmp = `${BINANCE_FUTURES_HISTORY_FILE}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(futuresHistoryStore));
+  fs.renameSync(tmp, BINANCE_FUTURES_HISTORY_FILE);
+}
+let futuresHistorySyncRun: Promise<void> | null = null;
+async function syncBinanceFuturesHistory() {
+  const credentials = decryptSecret();
+  if (!credentials || !binanceVaultState.connected) return;
+  const positions = await signedBinanceRequest<{ symbol: string; positionAmt: string }[]>(BINANCE_FUTURES_REST, '/fapi/v2/positionRisk', credentials.apiKey, credentials.secretKey);
+  const symbols = [...new Set([
+    ...futuresHistoryStore.symbols,
+    ...executionSignals.filter(signal => signal.market === 'futures').map(signal => signal.symbol),
+    ...positions.filter(position => Number(position.positionAmt) !== 0).map(position => position.symbol)
+  ].filter(Boolean))].slice(0, 200);
+  const byKey = new Map(futuresHistoryStore.trades.map(trade => [trade.key, trade]));
+  const maxIdBySymbol = new Map<string, number>();
+  for (const trade of futuresHistoryStore.trades) {
+    maxIdBySymbol.set(trade.symbol, Math.max(maxIdBySymbol.get(trade.symbol) ?? 0, trade.id));
+  }
+  const knownSymbols = new Set(futuresHistoryStore.symbols);
+  const errors: string[] = [];
+  for (const symbol of symbols) {
+    try {
+      const previousMax = maxIdBySymbol.get(symbol);
+      let query: Record<string, string> = previousMax !== undefined
+        ? { symbol, fromId: String(previousMax + 1), limit: '1000' }
+        : { symbol, startTime: '0', limit: '1000' };
+      for (let page = 0; page < 100; page += 1) {
+        const rows = await signedBinanceRequest<Record<string, unknown>[]>(BINANCE_FUTURES_REST, '/fapi/v1/userTrades', credentials.apiKey, credentials.secretKey, query);
+        for (const row of rows) {
+          const id = Number(row.id);
+          const key = `${symbol}:${id}`;
+          byKey.set(key, {
+            key,
+            symbol,
+            id,
+            orderId: Number(row.orderId ?? 0),
+            side: row.buyer ? 'BUY' : 'SELL',
+            positionSide: String(row.positionSide ?? 'BOTH'),
+            price: Number(row.price ?? 0),
+            qty: Number(row.qty ?? 0),
+            quoteQty: Number(row.quoteQty ?? 0),
+            commission: Number(row.commission ?? 0),
+            commissionAsset: String(row.commissionAsset ?? ''),
+            realizedPnl: Number(row.realizedPnl ?? 0),
+            time: Number(row.time ?? 0)
+          });
+        }
+        if (rows.length === 0) break;
+        knownSymbols.add(symbol);
+        if (rows.length < 1000) break;
+        const lastId = Math.max(...rows.map(row => Number(row.id)));
+        query = { symbol, fromId: String(lastId + 1), limit: '1000' };
+        await new Promise(resolve => setTimeout(resolve, 150));
+      }
+    } catch (error) {
+      errors.push(`${symbol}: ${error instanceof Error ? error.message : 'failed'}`);
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  futuresHistoryStore = {
+    symbols: [...knownSymbols],
+    trades: [...byKey.values()].sort((a, b) => a.time - b.time),
+    lastSyncAt: Date.now(),
+    lastError: errors.length > 0 ? errors.slice(0, 5).join(' | ') : null
+  };
+  saveFuturesHistoryStore();
+}
+function ensureFuturesHistorySync(force = false) {
+  if (futuresHistorySyncRun) return futuresHistorySyncRun;
+  if (!binanceVaultState.connected) return null;
+  if (!force && futuresHistoryStore.lastSyncAt && Date.now() - futuresHistoryStore.lastSyncAt < SPOT_HISTORY_SYNC_INTERVAL_MS) return null;
+  futuresHistorySyncRun = syncBinanceFuturesHistory()
+    .catch(error => {
+      futuresHistoryStore.lastError = error instanceof Error ? error.message : 'Futures history sync failed.';
+      saveFuturesHistoryStore();
+    })
+    .finally(() => {
+      futuresHistorySyncRun = null;
+    });
+  return futuresHistorySyncRun;
+}
+setInterval(() => { ensureFuturesHistorySync(); }, SPOT_HISTORY_SYNC_INTERVAL_MS).unref();
+app.get('/api/binance/futures-history', requireAuth, (_req, res) => {
+  ensureFuturesHistorySync();
+  res.json({
+    ok: true,
+    connected: binanceVaultState.connected,
+    syncing: Boolean(futuresHistorySyncRun),
+    lastSyncAt: futuresHistoryStore.lastSyncAt,
+    lastError: futuresHistoryStore.lastError,
+    count: futuresHistoryStore.trades.length,
+    trades: [...futuresHistoryStore.trades].sort((a, b) => b.time - a.time).slice(0, 1000)
+  });
+});
 let binanceLedgerCache: { key: string; createdAt: number; payload: unknown } | null = null;
 async function tryBinanceLiveLedger(filters: BinanceLivePortfolioFilters) {
   if (!binanceVaultState.connected) return null;
