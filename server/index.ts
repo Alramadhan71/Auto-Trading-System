@@ -5,7 +5,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import sharp from 'sharp';
-import puppeteer from 'puppeteer-core';
+import puppeteer, { type Browser, type Page } from 'puppeteer-core';
 import WebSocket, { WebSocketServer } from 'ws';
 import { clientWantsEvent, parseTopics, setClientTopics } from './ws-topics.js';
 
@@ -6377,6 +6377,8 @@ async function fetchCachedKlines(market: TradingVenue, symbol: string, timeframe
   const hit = klineCache.get(key);
   if (hit && Date.now() - hit.at < KLINE_CACHE_TTL_MS) return hit.candles;
   const candles = await fetchBinanceKlinesRange(market, symbol, timeframe, from, to, undefined, includeOpen);
+  // A short answer is not cached, so the next attempt asks Binance again instead of reusing it for a minute.
+  if (candles.length < 5) return candles;
   klineCache.delete(key);
   klineCache.set(key, { at: Date.now(), candles });
   while (klineCache.size > KLINE_CACHE_MAX) {
@@ -6425,22 +6427,63 @@ function telegramSnapshotWindow(all: Candle[], spec: TelegramChartSpec): Candle[
   return window.length > 360 ? window.slice(0, 360) : window;
 }
 
+// One Chromium instance serves every Telegram chart, and captures run one at a time.
+// Before, each message launched and closed its own browser; the container's process limit then filled up and no browser could start again.
+let telegramBrowser: Browser | null = null;
+let telegramBrowserStarting: Promise<Browser> | null = null;
+let telegramCaptureQueue: Promise<unknown> = Promise.resolve();
+
+async function getTelegramBrowser(): Promise<Browser> {
+  if (telegramBrowser?.connected) return telegramBrowser;
+  if (!telegramBrowserStarting) {
+    telegramBrowserStarting = puppeteer.launch({
+      headless: true,
+      executablePath: process.env.CHROME_PATH || process.env.PUPPETEER_EXECUTABLE_PATH || undefined,
+      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu', '--disable-crash-reporter', '--disable-background-networking'],
+      defaultViewport: { width: 1280, height: 720, deviceScaleFactor: 1 }
+    }).then(browser => {
+      telegramBrowser = browser;
+      browser.on('disconnected', () => { if (telegramBrowser === browser) telegramBrowser = null; });
+      return browser;
+    }).finally(() => { telegramBrowserStarting = null; });
+  }
+  return telegramBrowserStarting;
+}
+
+// Closes the shared browser so the next capture starts a fresh one.
+async function resetTelegramBrowser() {
+  const browser = telegramBrowser;
+  telegramBrowser = null;
+  if (browser) await browser.close().catch(() => undefined);
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`${label} timed out.`)), ms); });
+  return Promise.race([promise, limit]).finally(() => clearTimeout(timer));
+}
+
 async function captureTelegramSnapshot(id: string): Promise<Buffer> {
-  const browser = await puppeteer.launch({
-    headless: true,
-    executablePath: process.env.CHROME_PATH || process.env.PUPPETEER_EXECUTABLE_PATH || undefined,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', '--disable-gpu'],
-    defaultViewport: { width: 1280, height: 720, deviceScaleFactor: 1 }
+  const run = telegramCaptureQueue.then(() => withTimeout(captureTelegramSnapshotNow(id), 90_000, 'Telegram chart capture'));
+  telegramCaptureQueue = run.catch(() => undefined);
+  return run.catch(async error => {
+    await resetTelegramBrowser();
+    throw error;
   });
+}
+
+async function captureTelegramSnapshotNow(id: string): Promise<Buffer> {
+  const browser = await getTelegramBrowser();
+  let page: Page | null = null;
   try {
-    const page = await browser.newPage();
+    page = await browser.newPage();
     await page.goto(`http://127.0.0.1:${PORT}/?snapshot=${encodeURIComponent(id)}`, { waitUntil: 'load', timeout: 30_000 });
     await page.waitForSelector('#telegram-snapshot[data-ready="true"]', { timeout: 30_000 });
     const element = await page.$('#telegram-snapshot');
     if (!element) throw new Error('Snapshot element is missing.');
     return Buffer.from(await element.screenshot({ type: 'png' }));
   } finally {
-    await browser.close().catch(() => undefined);
+    await page?.close().catch(() => undefined);
   }
 }
 
@@ -6460,18 +6503,21 @@ function saveChartDebugImage(spec: TelegramChartSpec, png: Buffer, meta: Record<
 }
 
 async function generateTelegramChartImage(spec: TelegramChartSpec): Promise<Buffer> {  // Binance rate-limits public klines; retry with a growing pause before giving up and sending text only.
+  // A short answer (fewer than 5 bars in the window) is retried too, not only a failed request.
   let all: Candle[] = [];
+  let lastError: Error | null = null;
   for (let attempt = 0; attempt < 4; attempt++) {
     try {
       all = await fetchTelegramChartCandles(spec);
-      break;
+      if (telegramSnapshotWindow(all, spec).length >= 5) break;
+      lastError = new Error(`Not enough candles for the chart (${spec.symbol} ${spec.timeframe}: ${all.length} bars received).`);
     } catch (error) {
-      if (attempt === 3) throw error;
-      await new Promise(resolve => setTimeout(resolve, 4000 * (attempt + 1)));
+      lastError = error instanceof Error ? error : new Error(String(error));
     }
+    if (attempt < 3) await new Promise(resolve => setTimeout(resolve, 4000 * (attempt + 1)));
   }
   const candles = telegramSnapshotWindow(all, spec);
-  if (candles.length < 5) throw new Error('Not enough candles for the chart.');
+  if (candles.length < 5) throw lastError ?? new Error('Not enough candles for the chart.');
   // Same bars the chart shows: 89 (59 on daily) candles before the entry to the last candle.
   let entryBar = -1;
   candles.forEach((candle, index) => { if (candle.openTime <= spec.openedAt) entryBar = index; });

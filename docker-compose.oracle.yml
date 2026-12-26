@@ -4,6 +4,10 @@ services:
       context: .
       dockerfile: Dockerfile
     restart: unless-stopped
+    # init reaps finished browser child processes; the limits keep a leak from exhausting the host.
+    init: true
+    pids_limit: 1024
+    shm_size: 256mb
     env_file:
       - .env
     environment:
