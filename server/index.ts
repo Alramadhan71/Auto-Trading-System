@@ -9373,12 +9373,17 @@ type BacktestJobRequest = {
   timeframes: Timeframe[];
   strategyIds: string[];
   windows: number[];
+  market: 'spot' | 'futures' | 'both';
+  leverage: number;
+  marginMode: 'isolated' | 'cross';
 };
 
 type BacktestRow = {
   strategyId: string;
   strategyName: string;
   timeframe: Timeframe;
+  market: 'spot' | 'futures';
+  leverage: number;
   days: number;
   returnPct: number;
   trades: number;
@@ -9439,22 +9444,25 @@ async function runBacktestJob(job: BacktestJob, request: BacktestJobRequest) {
     const rows: BacktestRow[] = [];
     const usedCoins = new Set<string>();
     let failedCoins = 0;
-    for (let t = 0; t < request.timeframes.length; t += 1) {
-      const timeframe = request.timeframes[t];
+    // Each market and timeframe is one step of the job. Futures reuse the same strategies with leverage applied to each trade.
+    const markets: ('spot' | 'futures')[] = request.market === 'both' ? ['spot', 'futures'] : [request.market === 'futures' ? 'futures' : 'spot'];
+    const plan = markets.flatMap(planMarket => request.timeframes.map(planTimeframe => ({ market: planMarket, timeframe: planTimeframe })));
+    for (let t = 0; t < plan.length; t += 1) {
+      const { market, timeframe } = plan[t];
       job.message = `Downloading ${timeframe} candles (${coins.length} coins, fresh)`;
       const datasets: { symbol: string; candles: Candle[] }[] = [];
       let downloaded = 0;
       // Six downloads at a time keeps well under Binance's request-weight limit.
       await mapWithLimit(coins, 6, async symbol => {
         try {
-          const candles = await loadBacktestCandles('spot', symbol, timeframe, maxDays + warmupDays(BACKTEST_STEP_MS[timeframe] ?? 60_000));
+          const candles = await loadBacktestCandles(market, symbol, timeframe, maxDays + warmupDays(BACKTEST_STEP_MS[timeframe] ?? 60_000));
           if (candles.length > 80) datasets.push({ symbol, candles });
           else failedCoins += 1;
         } catch {
           failedCoins += 1;
         }
         downloaded += 1;
-        job.progress = Math.round(((t + downloaded / coins.length * 0.3) / request.timeframes.length) * 100);
+        job.progress = Math.round(((t + downloaded / coins.length * 0.3) / plan.length) * 100);
       });
       if (!datasets.length) {
         // Skip this timeframe and keep going with the others.
@@ -9467,25 +9475,27 @@ async function runBacktestJob(job: BacktestJob, request: BacktestJobRequest) {
         job.message = `Testing ${strategy.name} on ${timeframe}`;
         const pool: (BacktestTrade & { symbol: string })[] = [];
         for (const dataset of datasets) {
-          const trades = await simulateBacktest({
+          const simulated = await simulateBacktest({
             candles: dataset.candles,
             strategy,
             symbol: dataset.symbol,
-            market: 'spot',
+            market,
             timeframe,
-            feePct: BACKTEST_FEE_PCT.spot,
+            feePct: BACKTEST_FEE_PCT[market],
             slippagePct: BACKTEST_SLIPPAGE_PCT
           });
+          // Futures: the move on the page's capital is multiplied by leverage; a trade cannot lose more than the capital (approximation: no maintenance margin, no funding).
+          const trades = market === 'futures' ? simulated.map(trade => ({ ...trade, netPct: Math.max(-100, trade.netPct * request.leverage) })) : simulated;
           pool.push(...trades.map(trade => ({ ...trade, symbol: dataset.symbol })));
         }
         for (const days of request.windows) {
           const from = startedAt - days * DAY_MS;
           const picked = sequentialReturn(pool.filter(trade => trade.entryTime >= from));
-          rows.push({ strategyId: strategy.id, strategyName: strategy.name, timeframe, days, returnPct: picked.returnPct, trades: picked.trades, avgBars: picked.avgBars });
+          rows.push({ strategyId: strategy.id, strategyName: strategy.name, timeframe, market, leverage: market === 'futures' ? request.leverage : 1, days, returnPct: picked.returnPct, trades: picked.trades, avgBars: picked.avgBars });
           const detailRows = picked.taken.slice(0, 500).map(trade => ({ symbol: trade.symbol, entryTime: trade.entryTime, exitTime: trade.exitTime, entry: trade.entry, exit: trade.exit, stop: trade.stop, target: trade.target, exitReason: trade.exitReason, bars: trade.bars, netPct: trade.netPct, capital: trade.capital }));
-          details.set(`${strategy.id}|${timeframe}|${days}`, { total: picked.taken.length, trades: detailRows });
+          details.set(`${market}|${strategy.id}|${timeframe}|${days}`, { total: picked.taken.length, trades: detailRows });
         }
-        job.progress = Math.round(((t + 0.3 + 0.7 * (s + 1) / chosen.length) / request.timeframes.length) * 100);
+        job.progress = Math.round(((t + 0.3 + 0.7 * (s + 1) / chosen.length) / plan.length) * 100);
         // Show what is finished so far; the table fills in as each strategy completes.
         job.result = { rows: [...rows].sort((a, b) => b.returnPct - a.returnPct), coins: [...usedCoins].sort(), failedCoins, stepMs: BACKTEST_STEP_MS[timeframe] ?? 60_000 };
       }
@@ -9540,7 +9550,10 @@ app.post('/api/backtest/jobs', requireAuth, (req, res) => {
   const ahead = [...backtestJobs.values()].filter(item => item.status === 'queued' || item.status === 'running').length;
   job.message = ahead === 0 ? 'Starting' : `Waiting for ${ahead} job${ahead > 1 ? 's' : ''} ahead`;
   backtestJobs.set(id, job);
-  const request: BacktestJobRequest = { scope, symbol, timeframes, strategyIds, windows };
+  const market: BacktestJobRequest['market'] = body.market === 'futures' || body.market === 'both' ? body.market : 'spot';
+  const leverage = Math.max(1, Math.min(20, Math.floor(Number(body.leverage) || 1)));
+  const marginMode: BacktestJobRequest['marginMode'] = body.marginMode === 'cross' ? 'cross' : 'isolated';
+  const request: BacktestJobRequest = { scope, symbol, timeframes, strategyIds, windows, market, leverage, marginMode };
   // One job at a time keeps the server responsive for live trading.
   backtestQueue = backtestQueue.then(() => runBacktestJob(job, request)).catch(() => undefined);
   res.status(202).json({ ok: true, jobId: id });
@@ -9595,7 +9608,7 @@ app.get('/api/backtest/trade-candles', requireAuth, async (req, res) => {
 });
 app.get('/api/backtest/jobs/:id/trades', requireAuth, (req, res) => {
   const details = backtestTradeDetails.get(String(req.params.id));
-  const key = `${String(req.query.strategyId ?? '')}|${String(req.query.timeframe ?? '')}|${String(req.query.days ?? '')}`;
+  const key = `${String(req.query.market ?? 'spot')}|${String(req.query.strategyId ?? '')}|${String(req.query.timeframe ?? '')}|${String(req.query.days ?? '')}`;
   const found = details?.get(key);
   if (!found) {
     res.status(404).json({ ok: false, message: 'Trades not found for this run.' });

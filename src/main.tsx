@@ -1610,6 +1610,21 @@ function NotificationsPanel({
   });
   const hiddenSet = new Set(hiddenIds);
   const visibleNotifications = notifications.filter(n => !hiddenSet.has(n.id));
+  const [noteMarket, setNoteMarket] = useState<'spot' | 'futures'>('spot');
+  const [noteQuery, setNoteQuery] = useState('');
+  const notificationMarket = (n: Notification): 'spot' | 'futures' => /futures/i.test(parseNotificationMessage(n.message).market ?? '') ? 'futures' : 'spot';
+  const spotNotificationCount = visibleNotifications.filter(n => notificationMarket(n) === 'spot').length;
+  const futuresNotificationCount = visibleNotifications.length - spotNotificationCount;
+  // Search by trade number (T-001ABC or 68865) or by coin name (BTC, BTCUSDT).
+  const searchText = noteQuery.trim().toUpperCase().replace(/^#/, '');
+  const matchesSearch = (n: Notification) => {
+    if (!searchText) return true;
+    const id = extractSignalId(n.title);
+    const label = id ? formatTradeLabel(id) : '';
+    const symbol = parseNotificationMessage(n.message).symbol ?? '';
+    return [id ? String(id) : '', label, symbol, n.title].some(value => value.toUpperCase().includes(searchText));
+  };
+  const marketNotifications = visibleNotifications.filter(n => notificationMarket(n) === noteMarket && matchesSearch(n));
   const clearAllNotifications = () => {
     const next = [...new Set([...hiddenIds, ...notifications.map(n => n.id)])].slice(-1000);
     try {
@@ -1625,6 +1640,17 @@ function NotificationsPanel({
     <div className="section-title"><h2>Notifications</h2><p>Trade entries and exits.</p></div>
     <button type="button" className="danger-action-button notifications-clear-button" disabled={visibleNotifications.length === 0} onClick={() => setConfirmClearOpen(true)}>Delete all</button>
     {clearError && <p className="notifications-clear-error" role="alert">{clearError}</p>}
+    <div className="th-tabs notifications-market-tabs">
+      <button type="button" className={noteMarket === 'spot' ? 'on' : ''} onClick={() => setNoteMarket('spot')}>{`Spot (${spotNotificationCount})`}</button>
+      <button type="button" className={noteMarket === 'futures' ? 'on' : ''} onClick={() => setNoteMarket('futures')}>{`Futures (${futuresNotificationCount})`}</button>
+    </div>
+    <input
+      type="search"
+      className="notifications-search"
+      placeholder="Search by trade number or coin, e.g. T-001ABC, BTC"
+      value={noteQuery}
+      onChange={event => setNoteQuery(event.target.value)}
+    />
     {confirmClearOpen && createPortal(<div className="confirm-overlay" role="dialog" aria-modal="true">
       <div className="theme-modal confirm-modal">
         <header>
@@ -1643,7 +1669,8 @@ function NotificationsPanel({
       </div>
     </div>, document.body)}
     <div className="notifications">
-      {visibleNotifications.map(n => {
+      {marketNotifications.length === 0 && <p className="notifications-empty">{searchText ? 'No notifications match this search.' : `No ${noteMarket} notifications.`}</p>}
+      {marketNotifications.map(n => {
         const side = extractSide(n.message) ?? signalSideById.get(extractSignalId(n.title));
         const tradeId = extractSignalId(n.title);
         return <button type="button" key={n.id} className={`notification-card ${n.level}`} onClick={() => onSelectTrade?.(tradeId || null)}>
@@ -3719,7 +3746,7 @@ function SidebarAvatarCropper({ editor }: { editor: ReturnType<typeof useSidebar
 }
 
 type BacktestTimeframe = '1m' | '5m' | '10m' | '15m' | '1h' | '2h' | '4h' | '1d';
-type BacktestRow = { strategyId: string; strategyName: string; timeframe: BacktestTimeframe; days: number; returnPct: number; trades: number; avgBars: number };
+type BacktestRow = { strategyId: string; strategyName: string; timeframe: BacktestTimeframe; market: 'spot' | 'futures'; leverage: number; days: number; returnPct: number; trades: number; avgBars: number };
 type BacktestTradeView = { key?: string; symbol: string; timeframe?: string; entryTime: number; exitTime: number; entry: number; exit: number; stop: number; target: number; exitReason: string; bars: number; netPct: number; capital: number };
 type BacktestJobResult ={ rows: BacktestRow[]; coins: string[]; failedCoins: number; stepMs: number };
 type BacktestJobView = { id: string; status: 'queued' | 'running' | 'done' | 'error'; progress: number; message: string; error?: string; result?: BacktestJobResult };
@@ -4029,6 +4056,9 @@ function BacktestPanel() {
   const [timeframes, setTimeframes] = useState<BacktestTimeframe[]>(['1m']);
   const [strategyIds, setStrategyIds] = useState<string[]>([]);
   const [windows, setWindows] = useState<number[]>([1]);
+  const [market, setMarket] = useState<'spot' | 'futures' | 'both'>('spot');
+  const [leverage, setLeverage] = useState(5);
+  const [marginMode, setMarginMode] = useState<'isolated' | 'cross'>('isolated');
   const base = 100;
   const [job, setJob] = useState<BacktestJobView | null>(null);
   const [error, setError] = useState('');
@@ -4039,7 +4069,7 @@ function BacktestPanel() {
   const [chartState, setChartState] = useState<{ trades: BacktestTradeView[]; focus: BacktestTradeView | null } | null>(null);
   const isRunning = job?.status === 'queued' || job?.status === 'running';
   const rows = job?.result?.rows ?? null;
-  const rowKey = (row: BacktestRow) => `${row.strategyId}|${row.timeframe}|${row.days}`;
+  const rowKey = (row: BacktestRow) => `${row.market}|${row.strategyId}|${row.timeframe}|${row.days}`;
   const periodLabel = (days: number) => BACKTEST_PERIODS.find(item => item.days === days)?.label ?? `${days} days`;
   const selectedRow = rows?.find(row => rowKey(row) === selectedKey) ?? rows?.[0] ?? null;
 
@@ -4087,7 +4117,7 @@ function BacktestPanel() {
     if (!job?.id || job.status !== 'done' || !selectedRow) return;
     setTradeState({ loading: true, total: 0, trades: [], error: '' });
     let cancelled = false;
-    api<{ ok: boolean; total: number; trades: BacktestTradeView[] }>(`/api/backtest/jobs/${job.id}/trades?strategyId=${encodeURIComponent(selectedRow.strategyId)}&timeframe=${selectedRow.timeframe}&days=${selectedRow.days}`)
+    api<{ ok: boolean; total: number; trades: BacktestTradeView[] }>(`/api/backtest/jobs/${job.id}/trades?strategyId=${encodeURIComponent(selectedRow.strategyId)}&timeframe=${selectedRow.timeframe}&days=${selectedRow.days}&market=${selectedRow.market}`)
       .then(response => { if (!cancelled) setTradeState({ loading: false, total: response.total, trades: response.trades, error: '' }); })
       .catch(() => { if (!cancelled) setTradeState({ loading: false, total: 0, trades: [], error: 'Could not load trades for this result.' }); });
     return () => { cancelled = true; };
@@ -4104,7 +4134,7 @@ function BacktestPanel() {
       const response = await api<{ ok: boolean; jobId: string }>('/api/backtest/jobs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ scope, symbol, timeframes, strategyIds, windows })
+        body: JSON.stringify({ scope, symbol, timeframes, strategyIds, windows, market, leverage, marginMode })
       });
       setJob({ id: response.jobId, status: 'queued', progress: 0, message: 'Queued' });
     } catch (err) {
@@ -4135,7 +4165,7 @@ function BacktestPanel() {
   const estimate = timeframes.length && windows.length ? estimateBacktest(coinCount, timeframes, maxDays) : null;
 
   return <section className="panel backtest-panel">
-    <div className="section-title"><h2>Strategy Backtest</h2><p>Spot only. Ranked by return: full capital per trade, compounding trade by trade. Fees and slippage included.</p></div>
+    <div className="section-title"><h2>Strategy Backtest</h2><p>Spot, futures or both. Ranked by return: full capital per trade, compounding trade by trade. Fees and slippage included.</p></div>
     <div className="backtest-form">
       <AutoTradeOptionDropdown label="Coins" value={scope} options={[{ value: 'single', label: 'One coin' }, { value: 'universe', label: 'All 50 coins' }]} onChange={setScope} />
       {scope === 'single'
@@ -4144,6 +4174,9 @@ function BacktestPanel() {
       <BacktestMultiSelect<BacktestTimeframe> label="Timeframes" options={BACKTEST_TIMEFRAMES.map(item => ({ value: item, label: item }))} selected={timeframes} onChange={setTimeframes} allLabel="All timeframes" />
       <BacktestMultiSelect<string> label="Strategies" options={strategies.map(item => ({ value: item.id, label: item.name }))} selected={strategyIds} onChange={setStrategyIds} allLabel="All strategies" />
       <BacktestMultiSelect<number> label="Period" options={BACKTEST_PERIODS.map(item => ({ value: item.days, label: item.label }))} selected={windows} onChange={setWindows} allLabel="All periods" />
+      <AutoTradeOptionDropdown<'spot' | 'futures' | 'both'> label="Market" value={market} options={[{ value: 'spot', label: 'Spot' }, { value: 'futures', label: 'Futures' }, { value: 'both', label: 'Both' }]} onChange={setMarket} />
+      {market !== 'spot' && <AutoTradeOptionDropdown<string> label="Leverage" value={String(leverage)} options={[1, 2, 3, 5, 10, 15, 20].map(value => ({ value: String(value), label: `${value}x` }))} onChange={value => setLeverage(Number(value))} />}
+      {market !== 'spot' && <AutoTradeOptionDropdown<'isolated' | 'cross'> label="Margin" value={marginMode} options={[{ value: 'isolated', label: 'Isolated' }, { value: 'cross', label: 'Cross' }]} onChange={setMarginMode} />}
     </div>
     <div className="backtest-actions">
       <span className="backtest-estimate">{estimate ? `~${estimate.requests.toLocaleString('en-US')} requests · about ${estimate.seconds} s` : 'Choose at least one timeframe and one period'}</span>
@@ -4159,7 +4192,7 @@ function BacktestPanel() {
       selector={<AutoTradeOptionDropdown<string>
         label="Showing trades for"
         value={rowKey(selectedRow)}
-        options={(rows ?? []).map(row => ({ value: rowKey(row), label: `${row.strategyName} · ${row.timeframe} · ${periodLabel(row.days)}` }))}
+        options={(rows ?? []).map(row => ({ value: rowKey(row), label: `${row.market === 'futures' ? `Futures ${row.leverage}x` : 'Spot'} · ${row.strategyName} · ${row.timeframe} · ${periodLabel(row.days)}` }))}
         onChange={setSelectedKey}
       />}
       trades={tradeState.trades}

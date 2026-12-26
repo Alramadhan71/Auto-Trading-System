@@ -24954,3 +24954,7 @@ body,
 .demo-overview-controls .demo-start-all.start { background: linear-gradient(180deg, #3ee68a 0%, #22c46f 100%) !important; color: #04140c !important; opacity: 1 !important; }
 .demo-overview-controls .demo-start-all.stop { background: linear-gradient(180deg, #ff6b78 0%, #e23a4b 100%) !important; color: #fff !important; opacity: 1 !important; }
 .demo-overview-controls .demo-start-all:disabled { opacity: 1 !important; cursor: pointer; }
+/* Notifications: market tabs and search */
+.notifications-market-tabs { margin: 12px 0 10px; }
+.notifications-search { width: 100%; max-width: 420px; margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border, #263247); background: transparent; color: inherit; font: inherit; }
+.notifications-empty { opacity: 0.7; padding: 12px 0; }
