@@ -4428,7 +4428,7 @@ function AutoTradePage({
   const [livePortfolioData, setLivePortfolioData] = useState<LivePortfolioLedgerResponse | null>(null);
   const [binanceSpotHistory, setBinanceSpotHistory] = useState<BinanceSpotHistoryResponse | null>(null);
   const [binanceFuturesHistory, setBinanceFuturesHistory] = useState<BinanceFuturesHistoryResponse | null>(null);
-  const [tradeHistoryTab, setTradeHistoryTab] = useState<'binance' | 'bot' | 'futures'>('bot');
+  const [tradeHistoryTab, setTradeHistoryTab] = useState<'binance' | 'bot-spot' | 'bot-futures' | 'futures'>('bot-spot');
   const [livePortfolioLoading, setLivePortfolioLoading] = useState(false);
   const liveRulesAutoSaveReadyRef = useRef(false);
   const liveRulesAutoSaveTimerRef = useRef<number | null>(null);
@@ -7262,7 +7262,8 @@ function AutoTradePage({
               : <p className="binance-holdings-empty">{binanceWallet.ok ? 'No futures margin balance.' : 'Binance wallet is not readable right now.'}</p>}
           </section>}
           {portfolioWorkspaceTab === 'ledger' && autoMode === 'live' && binanceConnection.saved && <div className="th-tabs">
-            <button type="button" className={tradeHistoryTab === 'bot' ? 'on' : ''} onClick={() => setTradeHistoryTab('bot')}>Bot trades</button>
+            <button type="button" className={tradeHistoryTab === 'bot-spot' ? 'on' : ''} onClick={() => { setTradeHistoryTab('bot-spot'); setPortfolioTradesMarketFilter('spot'); }}>Bot spot</button>
+            <button type="button" className={tradeHistoryTab === 'bot-futures' ? 'on' : ''} onClick={() => { setTradeHistoryTab('bot-futures'); setPortfolioTradesMarketFilter('futures'); }}>Bot futures</button>
             <button type="button" className={tradeHistoryTab === 'binance' ? 'on' : ''} onClick={() => setTradeHistoryTab('binance')}>Binance spot</button>
             <button type="button" className={tradeHistoryTab === 'futures' ? 'on' : ''} onClick={() => setTradeHistoryTab('futures')}>Binance futures</button>
           </div>}
@@ -7309,9 +7310,9 @@ function AutoTradePage({
               </div>
               : <p className="binance-holdings-empty">No futures trades synced yet.</p>}
           </section>}
-          {portfolioWorkspaceTab === 'ledger' && (autoMode !== 'live' || !binanceConnection.saved || tradeHistoryTab === 'bot') && <section className="portfolio-card portfolio-ledger-section">
+          {portfolioWorkspaceTab === 'ledger' && (autoMode !== 'live' || !binanceConnection.saved || tradeHistoryTab === 'bot-spot' || tradeHistoryTab === 'bot-futures') && <section className="portfolio-card portfolio-ledger-section">
             <div className="portfolio-card-head">
-              <strong>{autoMode === 'live' ? 'Bot trades' : 'Trade History'}</strong>
+              <strong>{autoMode === 'live' ? (tradeHistoryTab === 'bot-futures' ? 'Bot futures trades' : 'Bot spot trades') : 'Trade History'}</strong>
             </div>
             <div className="trade-extremes">
               <div className="trade-extremes-row trade-extremes-row-top">
