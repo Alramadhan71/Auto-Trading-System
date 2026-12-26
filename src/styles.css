@@ -24965,3 +24965,5 @@ body,
 .demo-overview-controls .demo-start-all { height: 42px; box-sizing: border-box; padding: 0 20px 0 16px; font-size: 14px; }
 .demo-overview-controls .demo-control-button { height: 42px; box-sizing: border-box; padding: 0 16px; display: inline-flex; align-items: center; }
 .demo-page-market-tabs { margin: 0 0 14px; }
+.live-rules-market-switch { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; }
+.live-rules-market-switch > span { font-size: 13px; color: var(--soft-text); }

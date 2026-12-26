@@ -161,20 +161,8 @@ function countsAsOpenExecution(status?: TradeSignal['executionStatus']) {
   return status === 'live_accepted' || status === 'test_accepted';
 }
 
-type LiveExecutionRules = {
-  venueMode: ExecutionVenue;
-  executionMode: 'test' | 'live';
-  killSwitch: boolean;
-  ruleToggles: {
-    tradingVenue: boolean;
-    allowedDirection: boolean;
-    executionSource: boolean;
-    openTradeLimit: boolean;
-    minRiskReward: boolean;
-    cashReserve: boolean;
-    riskPerTrade: boolean;
-    dailyLoss: boolean;
-  };
+// Trading settings that belong to one market. Spot and Futures each have their own copy.
+type LiveMarketProfile = {
   riskPerTrade: number;
   maxTrades: number;
   dailyLoss: number;
@@ -193,6 +181,22 @@ type LiveExecutionRules = {
   portfolioFloorEnabled: boolean;
   portfolioFloorTriggerPct: number;
   portfolioFloorLockPct: number;
+};
+
+type LiveExecutionRules = {
+  venueMode: ExecutionVenue;
+  executionMode: 'test' | 'live';
+  killSwitch: boolean;
+  ruleToggles: {
+    tradingVenue: boolean;
+    allowedDirection: boolean;
+    executionSource: boolean;
+    openTradeLimit: boolean;
+    minRiskReward: boolean;
+    cashReserve: boolean;
+    riskPerTrade: boolean;
+    dailyLoss: boolean;
+  };
   strategyScope: 'all' | 'single';
   strategyId: string;
   coinScope: 'all' | 'single';
@@ -1280,6 +1284,12 @@ let liveExecutionRules: LiveExecutionRules = {
     riskPerTrade: true,
     dailyLoss: true
   },
+  strategyScope: 'all',
+  strategyId: '',
+  coinScope: 'all',
+  coin: ''
+};
+const defaultLiveMarketProfile: LiveMarketProfile = {
   riskPerTrade: 1,
   maxTrades: 6,
   dailyLoss: 3,
@@ -1297,12 +1307,16 @@ let liveExecutionRules: LiveExecutionRules = {
   trailingGapPct: 0.8,
   portfolioFloorEnabled: true,
   portfolioFloorTriggerPct: 13,
-  portfolioFloorLockPct: 8,
-  strategyScope: 'all',
-  strategyId: '',
-  coinScope: 'all',
-  coin: ''
+  portfolioFloorLockPct: 8
 };
+let liveProfiles: Record<'spot' | 'futures', LiveMarketProfile> = {
+  spot: { ...defaultLiveMarketProfile },
+  futures: { ...defaultLiveMarketProfile }
+};
+// The engine reads one market's trading settings together with the shared rules.
+function marketRules(market: 'spot' | 'futures'): LiveExecutionRules & LiveMarketProfile {
+  return { ...liveExecutionRules, ...liveProfiles[market] };
+}
 let ledgerSimulationSettings: LedgerSimulationSettings = {
   enabled: true,
   startingCapitalUsdt: 100,
@@ -2366,7 +2380,32 @@ async function signedBinanceMutableRequest<T>(baseUrl: string, route: string, ap
   return response.json().catch(() => ({} as T)) as Promise<T>;
 }
 
-function buildLiveExecutionRulesPatch(input: Partial<LiveExecutionRules>): LiveExecutionRules {
+// Keys that belong to a market profile (kept out of the shared rules object).
+const liveProfileKeys: (keyof LiveMarketProfile)[] = ['riskPerTrade', 'maxTrades', 'dailyLoss', 'reserveRatio', 'executionSource', 'allocationMethod', 'minRiskReward', 'customRiskReward', 'allowedDirection', 'futuresLeverage', 'futuresMarginMode', 'breakEvenEnabled', 'breakEvenTriggerPct', 'trailingStopEnabled', 'trailingGapPct', 'portfolioFloorEnabled', 'portfolioFloorTriggerPct', 'portfolioFloorLockPct'];
+function buildLiveProfilePatch(input: Record<string, any> | null | undefined, base: LiveMarketProfile): LiveMarketProfile {
+  const source = input ?? {};
+  return {
+    riskPerTrade: Math.max(0.1, Math.min(10, toFiniteNumber(source.riskPerTrade, base.riskPerTrade))),
+    maxTrades: Math.max(1, Math.min(999, Math.floor(toFiniteNumber(source.maxTrades, base.maxTrades)))),
+    dailyLoss: Math.max(0, Math.min(30, toFiniteNumber(source.dailyLoss, base.dailyLoss))),
+    reserveRatio: Math.max(0, Math.min(95, toFiniteNumber(source.reserveRatio, base.reserveRatio))),
+    executionSource: source.executionSource === 'top-2' || source.executionSource === 'top-4' || source.executionSource === 'custom' ? source.executionSource : 'best-single',
+    allocationMethod: 'equal',
+    minRiskReward: source.minRiskReward === '1:1' || source.minRiskReward === '1:3' || source.minRiskReward === '1:4' || source.minRiskReward === 'custom' ? source.minRiskReward : '1:2',
+    customRiskReward: String(source.customRiskReward ?? base.customRiskReward ?? '1:2'),
+    allowedDirection: source.allowedDirection === 'both' || source.allowedDirection === 'short-only' ? source.allowedDirection : 'long-only',
+    futuresLeverage: Math.max(1, Math.min(20, Math.floor(toFiniteNumber(source.futuresLeverage, base.futuresLeverage)))),
+    futuresMarginMode: source.futuresMarginMode === 'cross' ? 'cross' : 'isolated',
+    breakEvenEnabled: source.breakEvenEnabled !== false,
+    breakEvenTriggerPct: Math.max(0.1, Math.min(50, toFiniteNumber(source.breakEvenTriggerPct, base.breakEvenTriggerPct))),
+    trailingStopEnabled: source.trailingStopEnabled !== false,
+    trailingGapPct: Math.max(0.1, Math.min(20, toFiniteNumber(source.trailingGapPct, base.trailingGapPct))),
+    portfolioFloorEnabled: source.portfolioFloorEnabled !== false,
+    portfolioFloorTriggerPct: Math.max(0.1, Math.min(200, toFiniteNumber(source.portfolioFloorTriggerPct, base.portfolioFloorTriggerPct))),
+    portfolioFloorLockPct: Math.max(0, Math.min(200, toFiniteNumber(source.portfolioFloorLockPct, base.portfolioFloorLockPct)))
+  };
+}
+function buildLiveExecutionRulesPatch(input: Record<string, any>): LiveExecutionRules {
   return {
     venueMode: (input.venueMode === 'futures' || input.venueMode === 'both' ? input.venueMode : 'spot') as ExecutionVenue,
     executionMode: input.executionMode === 'live' ? 'live' : 'test',
@@ -2381,31 +2420,12 @@ function buildLiveExecutionRulesPatch(input: Partial<LiveExecutionRules>): LiveE
       riskPerTrade: input.ruleToggles?.riskPerTrade !== false,
       dailyLoss: input.ruleToggles?.dailyLoss !== false
     },
-    riskPerTrade: Math.max(0.1, Math.min(10, toFiniteNumber(input.riskPerTrade, liveExecutionRules.riskPerTrade))),
-    maxTrades: Math.max(1, Math.min(999, Math.floor(toFiniteNumber(input.maxTrades, liveExecutionRules.maxTrades)))),
-    dailyLoss: Math.max(0, Math.min(30, toFiniteNumber(input.dailyLoss, liveExecutionRules.dailyLoss))),
-    reserveRatio: Math.max(0, Math.min(95, toFiniteNumber(input.reserveRatio, liveExecutionRules.reserveRatio))),
-    executionSource: input.executionSource === 'top-2' || input.executionSource === 'top-4' || input.executionSource === 'custom' ? input.executionSource : 'best-single' as const,
-    allocationMethod: 'equal' as const,
-    minRiskReward: input.minRiskReward === '1:1' || input.minRiskReward === '1:3' || input.minRiskReward === '1:4' || input.minRiskReward === 'custom' ? input.minRiskReward : '1:2' as const,
-    customRiskReward: String(input.customRiskReward ?? liveExecutionRules.customRiskReward ?? '1:2'),
-    allowedDirection: input.allowedDirection === 'both' || input.allowedDirection === 'short-only' ? input.allowedDirection : 'long-only' as const,
-    futuresLeverage: Math.max(1, Math.min(20, Math.floor(toFiniteNumber(input.futuresLeverage, liveExecutionRules.futuresLeverage)))),
-    futuresMarginMode: (input.futuresMarginMode === 'cross' ? 'cross' : 'isolated') as 'isolated' | 'cross',
-    breakEvenEnabled: input.breakEvenEnabled !== false,
-    breakEvenTriggerPct: Math.max(0.1, Math.min(50, toFiniteNumber(input.breakEvenTriggerPct, liveExecutionRules.breakEvenTriggerPct))),
-    trailingStopEnabled: input.trailingStopEnabled !== false,
-    trailingGapPct: Math.max(0.1, Math.min(20, toFiniteNumber(input.trailingGapPct, liveExecutionRules.trailingGapPct))),
-    portfolioFloorEnabled: input.portfolioFloorEnabled !== false,
-    portfolioFloorTriggerPct: Math.max(0.1, Math.min(200, toFiniteNumber(input.portfolioFloorTriggerPct, liveExecutionRules.portfolioFloorTriggerPct))),
-    portfolioFloorLockPct: Math.max(0, Math.min(200, toFiniteNumber(input.portfolioFloorLockPct, liveExecutionRules.portfolioFloorLockPct))),
     strategyScope: input.strategyScope === 'single' ? 'single' as const : 'all' as const,
     strategyId: String(input.strategyId ?? '').slice(0, 64),
     coinScope: input.coinScope === 'single' ? 'single' as const : 'all' as const,
     coin: String(input.coin ?? '').trim().toUpperCase().slice(0, 20)
   };
 }
-
 function buildLedgerSimulationSettingsPatch(input: Partial<LedgerSimulationSettings>): LedgerSimulationSettings {
   const legacyCapital = toFiniteNumber(input.startingCapitalUsdt, ledgerSimulationSettings.startingCapitalUsdt);
   const defaultSpotCapital = Number.isFinite(input.spotCapitalUsdt) ? ledgerSimulationSettings.spotCapitalUsdt : legacyCapital / 2;
@@ -3265,7 +3285,7 @@ function getFuturesPositionMetrics(signal: TradeSignal, positions: Map<string, B
   const markPrice = Number(position.markPrice ?? 0);
   const pnlUsdt = Number(position.unRealizedProfit ?? position.unrealizedProfit ?? 0);
   const liquidationPrice = Number(position.liquidationPrice ?? 0);
-  const leverage = Math.max(1, Number(position.leverage ?? signal.executionLeverage ?? liveExecutionRules.futuresLeverage) || 1);
+  const leverage = Math.max(1, Number(position.leverage ?? signal.executionLeverage ?? marketRules(signal.market).futuresLeverage) || 1);
   const initialMargin = Number(position.initialMargin ?? position.positionInitialMargin ?? 0);
   const isolatedMargin = Number(position.isolatedMargin ?? 0);
   const signedNotional = Number(position.notional ?? 0);
@@ -3640,7 +3660,7 @@ async function monitorLiveFuturesProtection() {
       const risk = Math.max(signal.riskPct, 0.0001);
       const peakR = Math.max(0, (signal.maxFavorablePnlPct ?? 0) / risk);
       const breakEvenPrice = breakEvenStopPrice(signal, signal.entry);
-      const hitBreakEven = liveExecutionRules.breakEvenEnabled
+      const hitBreakEven = marketRules(signal.market).breakEvenEnabled
         && peakR >= dynamicBreakEvenTriggerR(signal)
         && (signal.side === 'LONG' ? price <= breakEvenPrice : price >= breakEvenPrice);
       if (hitBreakEven) {
@@ -3648,7 +3668,7 @@ async function monitorLiveFuturesProtection() {
         continue;
       }
       const lockedPnl = signal.profitLockPct ?? 0;
-      const hitTrailingLock = liveExecutionRules.trailingStopEnabled && lockedPnl > 0 && currentPnl <= lockedPnl;
+      const hitTrailingLock = marketRules(signal.market).trailingStopEnabled && lockedPnl > 0 && currentPnl <= lockedPnl;
       if (hitTrailingLock) {
         await closeFuturesPosition(signal, position, 'Trailing Profit Lock');
         continue;
@@ -3685,7 +3705,7 @@ function rememberBrokerRiskControl(symbol: string, message: string) {
 }
 
 async function evaluateExecutionCandidate(signal: TradeSignal) {
-  const rules = liveExecutionRules;
+  const rules = marketRules(signal.market);
   const isTestMode = rules.executionMode === 'test';
   const failedRules: string[] = [];
   const symbolRules = getSymbolRules(signal.symbol, signal.market);
@@ -3787,8 +3807,8 @@ async function applyFuturesAccountSettings(signal: TradeSignal) {
   const credentials = decryptSecret();
   if (!credentials) throw new Error('Missing Binance credentials.');
   if (signal.market !== 'futures') return;
-  const leverage = Math.max(1, Math.min(20, Math.floor(liveExecutionRules.futuresLeverage)));
-  const marginType = liveExecutionRules.futuresMarginMode === 'cross' ? 'CROSSED' : 'ISOLATED';
+  const leverage = Math.max(1, Math.min(20, Math.floor(marketRules('futures').futuresLeverage)));
+  const marginType = marketRules('futures').futuresMarginMode === 'cross' ? 'CROSSED' : 'ISOLATED';
   try {
     await signedBinanceMutableRequest(BINANCE_FUTURES_REST, '/fapi/v1/marginType', credentials.apiKey, credentials.secretKey, {
       symbol: signal.symbol,
@@ -3871,10 +3891,10 @@ async function submitBinanceLiveOrder(signal: TradeSignal, orderNotional: number
 
 async function applyExecutionPipeline(signal: TradeSignal) {
   signal.executionMode = liveExecutionRules.executionMode;
-  signal.executionLeverage = signal.market === 'futures' ? liveExecutionRules.futuresLeverage : null;
-  signal.executionMarginMode = signal.market === 'futures' ? liveExecutionRules.futuresMarginMode : null;
+  signal.executionLeverage = signal.market === 'futures' ? marketRules(signal.market).futuresLeverage : null;
+  signal.executionMarginMode = signal.market === 'futures' ? marketRules(signal.market).futuresMarginMode : null;
   signal.executionVenueLabel = signal.market === 'futures'
-    ? `Futures ${liveExecutionRules.futuresLeverage}x`
+    ? `Futures ${marketRules(signal.market).futuresLeverage}x`
     : 'Spot';
   if (!binanceVaultState.connected) {
     signal.executionStatus = 'pending';
@@ -4194,7 +4214,7 @@ function shouldSendPrivateTelegramTradeEvent(signal: TradeSignal, subscriber: Te
 }
 
 function buildSignalNotificationPayload(signal: TradeSignal) {
-  const venue = signal.market === 'futures' ? `FUTURES x${Math.max(1, signal.executionLeverage ?? liveExecutionRules.futuresLeverage)}` : 'SPOT';
+  const venue = signal.market === 'futures' ? `FUTURES x${Math.max(1, signal.executionLeverage ?? marketRules(signal.market).futuresLeverage)}` : 'SPOT';
   const executionLabel = signal.executionStatus ?? 'ledger_generated';
   return {
     title: `New Signal ${formatTradeIdLabel(signal.id)}`,
@@ -4206,7 +4226,7 @@ function buildSignalCloseNotificationPayload(signal: TradeSignal, closeText?: st
   const level: 'win' | 'loss' = signal.status === 'LOSS' ? 'loss' : 'win';
   const closePrice = signal.closePrice ?? (signal.status === 'LOSS' ? signal.stopLoss : signal.takeProfit);
   const pnl = percent(signal.entry, closePrice, signal.side);
-  const venue = signal.market === 'futures' ? `FUTURES x${Math.max(1, signal.executionLeverage ?? liveExecutionRules.futuresLeverage)}` : 'SPOT';
+  const venue = signal.market === 'futures' ? `FUTURES x${Math.max(1, signal.executionLeverage ?? marketRules(signal.market).futuresLeverage)}` : 'SPOT';
   const netPnl = calculate24hNetPnl(signal);
   return {
     title: `Signal Closed ${formatTradeIdLabel(signal.id)}`,
@@ -4309,9 +4329,9 @@ function createExecutionRecordFromDashboardSignal(signal: TradeSignal): TradeSig
     openedAt: signal.openedAt,
     plannedExitAt: signal.plannedExitAt,
     executionMode: liveExecutionRules.executionMode,
-    executionVenueLabel: signal.market === 'futures' ? `Futures ${liveExecutionRules.futuresLeverage}x` : 'Spot',
-    executionLeverage: signal.market === 'futures' ? liveExecutionRules.futuresLeverage : null,
-    executionMarginMode: signal.market === 'futures' ? liveExecutionRules.futuresMarginMode : null,
+    executionVenueLabel: signal.market === 'futures' ? `Futures ${marketRules(signal.market).futuresLeverage}x` : 'Spot',
+    executionLeverage: signal.market === 'futures' ? marketRules(signal.market).futuresLeverage : null,
+    executionMarginMode: signal.market === 'futures' ? marketRules(signal.market).futuresMarginMode : null,
     executionStatus: 'pending',
     executionNotes: ['Imported from dashboard signal and waiting for Auto Trading execution.'],
     maxFavorablePnlPct: 0,
@@ -4507,29 +4527,21 @@ function loadState() {
     selectedMarketScope = data.selectedMarketScope;
   }
   if (data.liveExecutionRules) {
+    const saved = data.liveExecutionRules as Record<string, any>;
+    const shared: Record<string, any> = { ...liveExecutionRules, ...saved };
+    for (const key of liveProfileKeys) delete shared[key];
     liveExecutionRules = {
-      ...liveExecutionRules,
-      ...data.liveExecutionRules,
-      ruleToggles: {
-        ...liveExecutionRules.ruleToggles,
-        ...data.liveExecutionRules.ruleToggles
-      },
-      venueMode: data.liveExecutionRules.venueMode === 'futures' || data.liveExecutionRules.venueMode === 'both' ? data.liveExecutionRules.venueMode : 'spot',
-      executionMode: data.liveExecutionRules.executionMode === 'live' ? 'live' : 'test',
-      killSwitch: false,
-      executionSource: data.liveExecutionRules.executionSource === 'top-2' || data.liveExecutionRules.executionSource === 'top-4' || data.liveExecutionRules.executionSource === 'custom' ? data.liveExecutionRules.executionSource : 'best-single',
-      allocationMethod: 'equal',
-      minRiskReward: data.liveExecutionRules.minRiskReward === '1:1' || data.liveExecutionRules.minRiskReward === '1:3' || data.liveExecutionRules.minRiskReward === '1:4' || data.liveExecutionRules.minRiskReward === 'custom' ? data.liveExecutionRules.minRiskReward : '1:2',
-      allowedDirection: data.liveExecutionRules.allowedDirection === 'both' || data.liveExecutionRules.allowedDirection === 'short-only' ? data.liveExecutionRules.allowedDirection : 'long-only',
-      futuresMarginMode: data.liveExecutionRules.futuresMarginMode === 'cross' ? 'cross' : 'isolated',
-      breakEvenEnabled: data.liveExecutionRules.breakEvenEnabled !== false,
-      breakEvenTriggerPct: Math.max(0.1, Math.min(50, toFiniteNumber(data.liveExecutionRules.breakEvenTriggerPct, liveExecutionRules.breakEvenTriggerPct))),
-      trailingStopEnabled: data.liveExecutionRules.trailingStopEnabled !== false,
-      trailingGapPct: Math.max(0.1, Math.min(20, toFiniteNumber(data.liveExecutionRules.trailingGapPct, liveExecutionRules.trailingGapPct))),
-      portfolioFloorEnabled: data.liveExecutionRules.portfolioFloorEnabled !== false,
-      portfolioFloorTriggerPct: Math.max(0.1, Math.min(200, toFiniteNumber(data.liveExecutionRules.portfolioFloorTriggerPct, liveExecutionRules.portfolioFloorTriggerPct))),
-      portfolioFloorLockPct: Math.max(0, Math.min(200, toFiniteNumber(data.liveExecutionRules.portfolioFloorLockPct, liveExecutionRules.portfolioFloorLockPct)))
+      ...(shared as LiveExecutionRules),
+      ruleToggles: { ...liveExecutionRules.ruleToggles, ...saved.ruleToggles },
+      venueMode: saved.venueMode === 'futures' || saved.venueMode === 'both' ? saved.venueMode : 'spot',
+      executionMode: saved.executionMode === 'live' ? 'live' : 'test'
     };
+    // Saved before per-market profiles: the old trading values become the starting point for both markets.
+    const legacy = buildLiveProfilePatch(saved, defaultLiveMarketProfile);
+    const savedProfiles = (data as { liveProfiles?: Partial<Record<'spot' | 'futures', Record<string, any>>> }).liveProfiles;
+    liveProfiles = savedProfiles
+      ? { spot: buildLiveProfilePatch(savedProfiles.spot ?? legacy, legacy), futures: buildLiveProfilePatch(savedProfiles.futures ?? legacy, legacy) }
+      : { spot: legacy, futures: { ...legacy } };
   }
   if (data.ledgerSimulationSettings) {
     ledgerSimulationSettings = buildLedgerSimulationSettingsPatch({
@@ -4598,15 +4610,15 @@ function loadState() {
       repairedState = true;
     }
     if (signal.executionLeverage == null) {
-      signal.executionLeverage = signal.market === 'futures' ? liveExecutionRules.futuresLeverage : null;
+      signal.executionLeverage = signal.market === 'futures' ? marketRules(signal.market).futuresLeverage : null;
       repairedState = true;
     }
     if (signal.executionMarginMode == null) {
-      signal.executionMarginMode = signal.market === 'futures' ? liveExecutionRules.futuresMarginMode : null;
+      signal.executionMarginMode = signal.market === 'futures' ? marketRules(signal.market).futuresMarginMode : null;
       repairedState = true;
     }
     const desiredVenueLabel = signal.market === 'futures'
-      ? `Futures ${signal.executionLeverage ?? liveExecutionRules.futuresLeverage}x`
+      ? `Futures ${signal.executionLeverage ?? marketRules(signal.market).futuresLeverage}x`
       : 'Spot';
     if (signal.executionVenueLabel !== desiredVenueLabel) {
       signal.executionVenueLabel = desiredVenueLabel;
@@ -4662,6 +4674,7 @@ function buildStatePayload() {
     selectedExitModes: [...selectedExitModes],
     selectedMarketScope,
     liveExecutionRules,
+    liveProfiles,
     ledgerSimulationSettings,
     telegramRuntimeSettings,
     demoAccounts
@@ -4805,7 +4818,7 @@ const toFiniteNumber = (value: unknown, fallback: number) => {
   return Number.isFinite(next) ? next : fallback;
 };
 
-const getRiskRewardMultiplier = (rule: LiveExecutionRules['minRiskReward'], customRiskReward: string) => {
+const getRiskRewardMultiplier = (rule: LiveMarketProfile['minRiskReward'], customRiskReward: string) => {
   const raw = rule === 'custom' ? customRiskReward : rule;
   const reward = Number(String(raw).split(':')[1] ?? '2');
   return Number.isFinite(reward) && reward > 0 ? reward : 2;
@@ -6094,11 +6107,11 @@ async function buildBinanceLivePortfolio(filters: BinanceLivePortfolioFilters) {
       strategyName: signal.strategyName,
       status: 'OPEN',
       executionStatus: signal.executionStatus ?? 'live_accepted',
-      executionLeverage: Number(position.leverage ?? signal.executionLeverage ?? liveExecutionRules.futuresLeverage) || null,
+      executionLeverage: Number(position.leverage ?? signal.executionLeverage ?? marketRules(signal.market).futuresLeverage) || null,
       executionMarginMode: signal.executionMarginMode ?? null,
       side,
       market: 'futures',
-      venueLabel: `Futures x${Math.max(1, Number(position.leverage ?? signal.executionLeverage ?? liveExecutionRules.futuresLeverage) || 1)}`,
+      venueLabel: `Futures x${Math.max(1, Number(position.leverage ?? signal.executionLeverage ?? marketRules(signal.market).futuresLeverage) || 1)}`,
       exitMode: signal.exitMode,
       timeframe: signal.timeframe,
       openedAt: signal.openedAt,
@@ -6143,11 +6156,11 @@ async function buildBinanceLivePortfolio(filters: BinanceLivePortfolioFilters) {
       strategyName: signal.strategyName,
       status: realizedPnl >= 0 ? 'WIN' : 'LOSS',
       executionStatus: signal.executionStatus ?? 'live_accepted',
-      executionLeverage: signal.executionLeverage ?? liveExecutionRules.futuresLeverage,
+      executionLeverage: signal.executionLeverage ?? marketRules(signal.market).futuresLeverage,
       executionMarginMode: signal.executionMarginMode ?? null,
       side: signal.side,
       market: 'futures',
-      venueLabel: `Futures x${Math.max(1, signal.executionLeverage ?? liveExecutionRules.futuresLeverage)}`,
+      venueLabel: `Futures x${Math.max(1, signal.executionLeverage ?? marketRules(signal.market).futuresLeverage)}`,
       exitMode: signal.exitMode,
       timeframe: signal.timeframe,
       openedAt: signal.openedAt,
@@ -8081,7 +8094,7 @@ app.post('/api/strategies/select', requireAdmin, (req, res) => {
   res.json({ ok: true, selected: [...selectedStrategies], timeframes: [...selectedTimeframes], exitModes: [...selectedExitModes], marketScope: selectedMarketScope });
 });
 app.get('/api/live-rules', requireAuth, (_req, res) => {
-  res.json({ ok: true, rules: liveExecutionRules });
+  res.json({ ok: true, rules: liveExecutionRules, profiles: liveProfiles });
 });
 app.get('/api/ledger-simulation', (_req, res) => {
   const snapshot = ledgerCapitalSnapshot();
@@ -8137,7 +8150,7 @@ app.get('/api/portfolio/live-summary', requireAuth, async (req, res) => {
     const cacheKey = JSON.stringify({
       summaryOnly: true,
       range, customFrom, customTo, statusFilter, sideFilter, marketFilter, timeframeFilter, modeFilter, acceptedKind, rejectedKind,
-      signalVersion: `${executionSignals.length}:${executionSignals[0]?.id ?? 0}:${executionSignals[0]?.closedAt ?? 0}:${liveExecutionRules.executionMode}:${liveExecutionRules.maxTrades}:${liveExecutionRules.executionSource}:${liveExecutionRules.venueMode}:${liveExecutionRules.allowedDirection}:${liveExecutionRules.strategyScope}:${liveExecutionRules.strategyId}:${liveExecutionRules.coinScope}:${liveExecutionRules.coin}`
+      signalVersion: `${executionSignals.length}:${executionSignals[0]?.id ?? 0}:${executionSignals[0]?.closedAt ?? 0}:${liveExecutionRules.executionMode}:${liveProfiles.spot.maxTrades}/${liveProfiles.futures.maxTrades}:${liveProfiles.spot.executionSource}/${liveProfiles.futures.executionSource}:${liveExecutionRules.venueMode}:${liveProfiles.spot.allowedDirection}/${liveProfiles.futures.allowedDirection}:${liveExecutionRules.strategyScope}:${liveExecutionRules.strategyId}:${liveExecutionRules.coinScope}:${liveExecutionRules.coin}`
     });
     const cached = livePortfolioCache.get(cacheKey);
     if (cached && Date.now() - cached.createdAt < 3000) {
@@ -8540,7 +8553,7 @@ app.get('/api/portfolio/live-ledger', requireAuth, async (req, res) => {
     const rejectedQuery = String(req.query.rejectedQuery ?? sharedQuery).trim().toUpperCase();
     const cacheKey = JSON.stringify({
       range, customFrom, customTo, statusFilter, sideFilter, marketFilter, timeframeFilter, modeFilter, acceptedKind, rejectedKind, acceptedQuery, rejectedQuery,
-      signalVersion: `${executionSignals.length}:${executionSignals[0]?.id ?? 0}:${executionSignals[0]?.closedAt ?? 0}:${liveExecutionRules.executionMode}:${liveExecutionRules.maxTrades}:${liveExecutionRules.executionSource}:${liveExecutionRules.venueMode}:${liveExecutionRules.allowedDirection}:${liveExecutionRules.strategyScope}:${liveExecutionRules.strategyId}:${liveExecutionRules.coinScope}:${liveExecutionRules.coin}`
+      signalVersion: `${executionSignals.length}:${executionSignals[0]?.id ?? 0}:${executionSignals[0]?.closedAt ?? 0}:${liveExecutionRules.executionMode}:${liveProfiles.spot.maxTrades}/${liveProfiles.futures.maxTrades}:${liveProfiles.spot.executionSource}/${liveProfiles.futures.executionSource}:${liveExecutionRules.venueMode}:${liveProfiles.spot.allowedDirection}/${liveProfiles.futures.allowedDirection}:${liveExecutionRules.strategyScope}:${liveExecutionRules.strategyId}:${liveExecutionRules.coinScope}:${liveExecutionRules.coin}`
     });
     const cached = livePortfolioCache.get(cacheKey);
     if (cached && Date.now() - cached.createdAt < 3000) {
@@ -8624,9 +8637,9 @@ app.get('/api/portfolio/live-ledger', requireAuth, async (req, res) => {
         && countsAsOpenExecution(item.executionStatus)
         && item.status === 'OPEN'
       ).length;
-      const allocationSlotCount = liveExecutionRules.maxTrades >= 999
+      const allocationSlotCount = marketRules(signal.market).maxTrades >= 999
         ? Math.max(1, openAcceptedForMarket)
-        : Math.max(1, liveExecutionRules.maxTrades);
+        : Math.max(1, marketRules(signal.market).maxTrades);
       const allocationAmount = binancePosition?.signedNotional ?? (capitalForSignal > 0 ? capitalForSignal / allocationSlotCount : 0);
       const allocationPct = binancePosition?.notional != null && capitalForSignal > 0
         ? (binancePosition.notional / capitalForSignal) * 100
@@ -8642,7 +8655,7 @@ app.get('/api/portfolio/live-ledger', requireAuth, async (req, res) => {
         executionMarginMode: signal.executionMarginMode ?? null,
         side: signal.side,
         market: signal.market,
-        venueLabel: signal.market === 'futures' ? `Futures x${Math.max(1, signal.executionLeverage ?? liveExecutionRules.futuresLeverage)}` : 'Spot',
+        venueLabel: signal.market === 'futures' ? `Futures x${Math.max(1, signal.executionLeverage ?? marketRules(signal.market).futuresLeverage)}` : 'Spot',
         exitMode: signal.exitMode,
         timeframe: signal.timeframe,
         openedAt: signal.openedAt,
@@ -8791,9 +8804,17 @@ app.post('/api/live-rules', requireAdmin, (req, res) => {
   if (wantsLiveMode && requested.liveActivationConfirmed !== true) {
     return res.status(400).json({ ok: false, message: 'Live mode requires explicit confirmation.' });
   }
+  const requestedMarket = requested.market === 'spot' || requested.market === 'futures' ? requested.market as 'spot' | 'futures' : null;
   liveExecutionRules = buildLiveExecutionRulesPatch(requested);
+  if (requestedMarket) {
+    liveProfiles[requestedMarket] = buildLiveProfilePatch(requested, liveProfiles[requestedMarket]);
+  } else {
+    liveProfiles = { spot: buildLiveProfilePatch(requested, liveProfiles.spot), futures: buildLiveProfilePatch(requested, liveProfiles.futures) };
+  }
+  // Spot can only buy, so its profile is always long-only.
+  liveProfiles.spot = { ...liveProfiles.spot, allowedDirection: 'long-only' };
   saveState();
-  res.json({ ok: true, rules: liveExecutionRules });
+  res.json({ ok: true, rules: liveExecutionRules, profiles: liveProfiles });
 });
 app.post('/api/dashboard/reset', requireAdmin, (_req, res) => {
   scanVersion++;

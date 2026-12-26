@@ -557,24 +557,8 @@ type TelegramConfig = {
 
 const PRIVATE_TELEGRAM_BOT_FALLBACK_USERNAME = 'DirectTradeAlerts71Bot';
 
-type LiveRulesPayload = {
-  venueMode: ExecutionVenueMode;
-  executionMode: 'test' | 'live';
-  killSwitch: boolean;
-  strategyScope: 'all' | 'single';
-  strategyId: string;
-  coinScope: 'all' | 'single';
-  coin: string;
-  ruleToggles: {
-    tradingVenue: boolean;
-    allowedDirection: boolean;
-    executionSource: boolean;
-    openTradeLimit: boolean;
-    minRiskReward: boolean;
-    cashReserve: boolean;
-    riskPerTrade: boolean;
-    dailyLoss: boolean;
-  };
+// Trading settings for one market (Spot or Futures).
+type LiveProfilePayload = {
   riskPerTrade: number;
   maxTrades: number;
   dailyLoss: number;
@@ -593,6 +577,27 @@ type LiveRulesPayload = {
   portfolioFloorEnabled: boolean;
   portfolioFloorTriggerPct: number;
   portfolioFloorLockPct: number;
+};
+
+type LiveRulesPayload = {
+  venueMode: ExecutionVenueMode;
+  executionMode: 'test' | 'live';
+  killSwitch: boolean;
+  strategyScope: 'all' | 'single';
+  strategyId: string;
+  coinScope: 'all' | 'single';
+  coin: string;
+  ruleToggles: {
+    tradingVenue: boolean;
+    allowedDirection: boolean;
+    executionSource: boolean;
+    openTradeLimit: boolean;
+    minRiskReward: boolean;
+    cashReserve: boolean;
+    riskPerTrade: boolean;
+    dailyLoss: boolean;
+  };
+  profiles: Record<'spot' | 'futures', LiveProfilePayload>;
 };
 
 const defaultLiveRuleToggles: LiveRulesPayload['ruleToggles'] = {
@@ -4423,6 +4428,33 @@ function AutoTradePage({
   const [autoMode] = useState<'shadow' | 'live'>('live');
   const [futuresLeverage, setFuturesLeverage] = useState(() => readAutoTradeSetting('autoTrade.futuresLeverage', '5'));
   const [futuresMarginMode, setFuturesMarginMode] = useState<'isolated' | 'cross'>(() => readAutoTradeSetting('autoTrade.futuresMarginMode', 'isolated') === 'cross' ? 'cross' : 'isolated');
+  // Spot and Futures keep their own trading settings; the form shows the market picked in "Settings for".
+  const [settingsMarket, setSettingsMarket] = useState<'spot' | 'futures'>('spot');
+  const [liveProfiles, setLiveProfiles] = useState<Record<'spot' | 'futures', LiveProfilePayload> | null>(null);
+  useEffect(() => {
+    const profile = liveProfiles?.[settingsMarket];
+    if (!profile) return;
+    setRiskPerTrade(String(profile.riskPerTrade));
+    setMaxTrades(String(profile.maxTrades));
+    setDailyLoss(String(profile.dailyLoss));
+    setCustomOpenTradeLimit(Number(profile.maxTrades) >= 999 ? '6' : String(profile.maxTrades));
+    setCustomDailyLossLimit(String(profile.dailyLoss === 3 ? 5 : profile.dailyLoss));
+    setReserveRatio(String(profile.reserveRatio));
+    setExecutionSource(profile.executionSource);
+    setAllocationMethod('equal');
+    setMinRiskReward(profile.minRiskReward);
+    setCustomRiskReward(profile.customRiskReward);
+    setAllowedDirection(profile.allowedDirection);
+    setFuturesLeverage(String(profile.futuresLeverage));
+    setFuturesMarginMode(profile.futuresMarginMode);
+    setBreakEvenEnabled(profile.breakEvenEnabled !== false);
+    setBreakEvenTriggerPct(String(profile.breakEvenTriggerPct ?? 1));
+    setTrailingStopEnabled(profile.trailingStopEnabled !== false);
+    setTrailingGapPct(String(profile.trailingGapPct ?? 0.8));
+    setPortfolioFloorEnabled(profile.portfolioFloorEnabled !== false);
+    setPortfolioFloorTriggerPct(String(profile.portfolioFloorTriggerPct ?? 13));
+    setPortfolioFloorLockPct(String(profile.portfolioFloorLockPct ?? 8));
+  }, [liveProfiles, settingsMarket]);
   const [breakEvenEnabled, setBreakEvenEnabled] = useState(() => readAutoTradeSetting('autoTrade.breakEvenEnabled', 'true') !== 'false');
   const [breakEvenTriggerPct, setBreakEvenTriggerPct] = useState(() => readAutoTradeSetting('autoTrade.breakEvenTriggerPct', '1'));
   const [trailingStopEnabled, setTrailingStopEnabled] = useState(() => readAutoTradeSetting('autoTrade.trailingStopEnabled', 'true') !== 'false');
@@ -5005,11 +5037,12 @@ function AutoTradePage({
         riskPerTrade: false,
         dailyLoss: true
       };
-      const response = await api<{ ok: boolean; rules: LiveRulesPayload }>('/api/live-rules', {
+      const response = await api<{ ok: boolean; rules: LiveRulesPayload; profiles: Record<'spot' | 'futures', LiveProfilePayload> }>('/api/live-rules', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           venueMode,
+          market: settingsMarket,
           executionMode: liveExecutionMode,
           killSwitch: false,
           ruleToggles: effectiveRuleToggles,
@@ -5052,24 +5085,25 @@ function AutoTradePage({
       localStorage.setItem('autoTrade.portfolioFloorEnabled', String(portfolioFloorEnabled));
       localStorage.setItem('autoTrade.portfolioFloorTriggerPct', portfolioFloorTriggerPct);
       localStorage.setItem('autoTrade.portfolioFloorLockPct', portfolioFloorLockPct);
-      localStorage.setItem('autoTrade.breakEvenEnabled', String(response.rules.breakEvenEnabled));
-      localStorage.setItem('autoTrade.breakEvenTriggerPct', String(response.rules.breakEvenTriggerPct));
-      localStorage.setItem('autoTrade.trailingStopEnabled', String(response.rules.trailingStopEnabled));
-      localStorage.setItem('autoTrade.trailingGapPct', String(response.rules.trailingGapPct));
-      localStorage.setItem('autoTrade.portfolioFloorEnabled', String(response.rules.portfolioFloorEnabled));
-      localStorage.setItem('autoTrade.portfolioFloorTriggerPct', String(response.rules.portfolioFloorTriggerPct));
-      localStorage.setItem('autoTrade.portfolioFloorLockPct', String(response.rules.portfolioFloorLockPct));
+      localStorage.setItem('autoTrade.breakEvenEnabled', String(response.profiles[settingsMarket].breakEvenEnabled));
+      localStorage.setItem('autoTrade.breakEvenTriggerPct', String(response.profiles[settingsMarket].breakEvenTriggerPct));
+      localStorage.setItem('autoTrade.trailingStopEnabled', String(response.profiles[settingsMarket].trailingStopEnabled));
+      localStorage.setItem('autoTrade.trailingGapPct', String(response.profiles[settingsMarket].trailingGapPct));
+      localStorage.setItem('autoTrade.portfolioFloorEnabled', String(response.profiles[settingsMarket].portfolioFloorEnabled));
+      localStorage.setItem('autoTrade.portfolioFloorTriggerPct', String(response.profiles[settingsMarket].portfolioFloorTriggerPct));
+      localStorage.setItem('autoTrade.portfolioFloorLockPct', String(response.profiles[settingsMarket].portfolioFloorLockPct));
+      setLiveProfiles(response.profiles);
       localStorage.setItem('autoTrade.liveExecutionMode', response.rules.executionMode);
       setLiveRuleToggles({ ...defaultLiveRuleToggles, ...(response.rules.ruleToggles ?? {}) });
-      setMaxTrades(String(response.rules.maxTrades));
-      setDailyLoss(String(response.rules.dailyLoss));
-      setBreakEvenEnabled(response.rules.breakEvenEnabled);
-      setBreakEvenTriggerPct(String(response.rules.breakEvenTriggerPct));
-      setTrailingStopEnabled(response.rules.trailingStopEnabled);
-      setTrailingGapPct(String(response.rules.trailingGapPct));
-      setPortfolioFloorEnabled(response.rules.portfolioFloorEnabled);
-      setPortfolioFloorTriggerPct(String(response.rules.portfolioFloorTriggerPct));
-      setPortfolioFloorLockPct(String(response.rules.portfolioFloorLockPct));
+      setMaxTrades(String(response.profiles[settingsMarket].maxTrades));
+      setDailyLoss(String(response.profiles[settingsMarket].dailyLoss));
+      setBreakEvenEnabled(response.profiles[settingsMarket].breakEvenEnabled);
+      setBreakEvenTriggerPct(String(response.profiles[settingsMarket].breakEvenTriggerPct));
+      setTrailingStopEnabled(response.profiles[settingsMarket].trailingStopEnabled);
+      setTrailingGapPct(String(response.profiles[settingsMarket].trailingGapPct));
+      setPortfolioFloorEnabled(response.profiles[settingsMarket].portfolioFloorEnabled);
+      setPortfolioFloorTriggerPct(String(response.profiles[settingsMarket].portfolioFloorTriggerPct));
+      setPortfolioFloorLockPct(String(response.profiles[settingsMarket].portfolioFloorLockPct));
       localStorage.setItem('autoTrade.executionSource', 'top-4');
       localStorage.setItem('autoTrade.allocationMethod', 'equal');
       localStorage.setItem('autoTrade.minRiskReward', minRiskReward);
@@ -6031,35 +6065,16 @@ function AutoTradePage({
 
   useEffect(() => {
     if (portalView !== 'user' && portalView !== 'admin') return;
-    api<{ ok: boolean; rules: LiveRulesPayload }>('/api/live-rules')
-      .then(({ rules }) => {
+    api<{ ok: boolean; rules: LiveRulesPayload; profiles: Record<'spot' | 'futures', LiveProfilePayload> }>('/api/live-rules')
+      .then(({ rules, profiles }) => {
         setVenueMode('spot');
         setLiveExecutionMode(rules.executionMode === 'live' ? 'live' : 'test');
         setLiveRuleToggles({ ...defaultLiveRuleToggles, ...(rules.ruleToggles ?? {}) });
-        setRiskPerTrade(String(rules.riskPerTrade));
-        setMaxTrades(String(rules.maxTrades));
-        setDailyLoss(String(rules.dailyLoss));
-        setCustomOpenTradeLimit(Number(rules.maxTrades) >= 999 ? '6' : String(rules.maxTrades));
-        setCustomDailyLossLimit(String(rules.dailyLoss === 3 ? 5 : rules.dailyLoss));
-        setReserveRatio(String(rules.reserveRatio));
-        setExecutionSource(rules.executionSource);
-        setAllocationMethod('equal');
-        setMinRiskReward(rules.minRiskReward);
-        setCustomRiskReward(rules.customRiskReward);
-        setAllowedDirection(rules.allowedDirection);
         setLiveStrategyScope(rules.strategyScope === 'single' ? 'single' : 'all');
         setLiveStrategyId(rules.strategyId ?? '');
         setLiveCoinScope(rules.coinScope === 'single' ? 'single' : 'all');
         setLiveCoin(rules.coin || 'BTCUSDT');
-        setFuturesLeverage(String(rules.futuresLeverage));
-        setFuturesMarginMode(rules.futuresMarginMode);
-        setBreakEvenEnabled(rules.breakEvenEnabled !== false);
-        setBreakEvenTriggerPct(String(rules.breakEvenTriggerPct ?? 1));
-        setTrailingStopEnabled(rules.trailingStopEnabled !== false);
-        setTrailingGapPct(String(rules.trailingGapPct ?? 0.8));
-        setPortfolioFloorEnabled(rules.portfolioFloorEnabled !== false);
-        setPortfolioFloorTriggerPct(String(rules.portfolioFloorTriggerPct ?? 13));
-        setPortfolioFloorLockPct(String(rules.portfolioFloorLockPct ?? 8));
+        setLiveProfiles(profiles);
       })
       .catch(() => undefined);
   }, [portalView]);
@@ -6148,8 +6163,8 @@ function AutoTradePage({
   }, [hideSmallBinanceAssets]);
 
   useEffect(() => {
-    if (venueMode === 'spot' && allowedDirection !== 'long-only') setAllowedDirection('long-only');
-  }, [allowedDirection, venueMode]);
+    if (settingsMarket === 'spot' && allowedDirection !== 'long-only') setAllowedDirection('long-only');
+  }, [allowedDirection, settingsMarket]);
 
   useEffect(() => {
     setPortfolioTradesMarketFilter(venueMode === 'both' ? 'all' : venueMode);
@@ -6904,11 +6919,11 @@ function AutoTradePage({
                 <button type="button" className={venueMode === 'both' ? 'active' : ''} onClick={() => setVenueMode('both')}>Both</button>
               </div>
             </div>
-            {venueMode === 'spot' && <div className="portfolio-card-head">
+            {settingsMarket === 'spot' && <div className="portfolio-card-head">
               <strong>Spot Settings</strong>
               <span>Long only, full capital per trade</span>
             </div>}
-            {venueMode === 'spot' && <div className="shadow-rule-pill-groups">
+            {settingsMarket === 'spot' && <div className="shadow-rule-pill-groups">
               <div className="selection-control-card">
                 <span className="field-label-inline"><FieldHint label="Direction" hint="Spot can only buy and sell the coin, so only long trades are opened." /><small className="field-priority">Spot</small></span>
                 <div className="selection-pill-row">
@@ -6917,11 +6932,11 @@ function AutoTradePage({
                 <small className="selection-footnote">Spot trades are never short.</small>
               </div>
             </div>}
-            {venueMode !== 'spot' && <div className="portfolio-card-head">
+            {settingsMarket === 'futures' && <div className="portfolio-card-head">
               <strong>Futures Settings</strong>
               <span>Leverage and margin mode</span>
             </div>}
-            {venueMode !== 'spot' && <div className="shadow-rule-pill-groups">
+            {settingsMarket === 'futures' && <div className="shadow-rule-pill-groups">
               <div className="selection-control-card">
                 <span className="field-label-inline"><FieldHint label="Leverage" hint="Set the futures leverage for this shadow venue." /><small className="field-priority">Futures</small></span>
                 <div className={`leverage-meter ${leverageTone}`}>
@@ -7093,15 +7108,18 @@ function AutoTradePage({
                 </button>
               </div>
               <div className="live-rules-group">
+                <div className="live-rules-market-switch">
+                  <span>Settings for</span>
+                  <div className="th-tabs">
+                    <button type="button" className={settingsMarket === 'spot' ? 'on' : ''} onClick={() => setSettingsMarket('spot')}>Spot</button>
+                    <button type="button" className={settingsMarket === 'futures' ? 'on' : ''} onClick={() => setSettingsMarket('futures')}>Futures</button>
+                  </div>
+                </div>
                 <h3>Market</h3>
                 <div className="live-rules-row">
-                  <div className="live-rules-name">Venue<small>Market the system trades</small></div>
+                  <div className="live-rules-name">Market Type<small>Which markets the system trades</small></div>
                   <div className="live-rules-control">
-                    <div className="venue-switch">
-                      <button type="button" className={venueMode === 'spot' ? 'active' : ''} onClick={() => setVenueMode('spot')}>Spot</button>
-                      <button type="button" className={venueMode === 'futures' ? 'active' : ''} onClick={() => setVenueMode('futures')}>Futures</button>
-                      <button type="button" className={venueMode === 'both' ? 'active' : ''} onClick={() => setVenueMode('both')}>Both</button>
-                    </div>
+                    <AutoTradeOptionDropdown<ExecutionVenueMode> label="Market Type" value={venueMode} options={[{ value: 'spot', label: 'Spot' }, { value: 'futures', label: 'Futures' }, { value: 'both', label: 'Spot + Futures' }]} onChange={setVenueMode} />
                   </div>
                   <div className="live-rules-value">{venueMode === 'spot' ? 'Spot' : venueMode === 'futures' ? 'Futures' : 'Spot + Futures'}</div>
                 </div>
@@ -7110,22 +7128,17 @@ function AutoTradePage({
                   <div className="live-rules-control"><span className="live-rules-fixed">{venueMode === 'spot' ? 'Long only' : 'Long & Short'}</span></div>
                   <div className="live-rules-value">{venueMode === 'spot' ? 'Long only' : 'Long & Short'}</div>
                 </div>
-                {venueMode !== 'spot' && <div className="live-rules-row">
+                {settingsMarket === 'futures' && <div className="live-rules-row">
                   <div className="live-rules-name">Leverage<small>Futures leverage for this venue</small></div>
                   <div className="live-rules-control">
-                    <div className="venue-switch">
-                      {[1, 2, 3, 5, 10, 15, 20].map(value => <button key={value} type="button" className={leverageValue === value ? 'active' : ''} onClick={() => setFuturesLeverage(String(value))}>{`${value}x`}</button>)}
-                    </div>
+                    <AutoTradeOptionDropdown<string> label="Leverage" value={String(leverageValue)} options={[1, 2, 3, 5, 10, 15, 20].map(value => ({ value: String(value), label: `${value}x` }))} onChange={value => setFuturesLeverage(value)} />
                   </div>
                   <div className="live-rules-value">{`${leverageValue}x`}</div>
                 </div>}
-                {venueMode !== 'spot' && <div className="live-rules-row">
+                {settingsMarket === 'futures' && <div className="live-rules-row">
                   <div className="live-rules-name">Margin mode<small>Isolated keeps each position's margin separate</small></div>
                   <div className="live-rules-control">
-                    <div className="venue-switch">
-                      <button type="button" className={futuresMarginMode === 'isolated' ? 'active' : ''} onClick={() => setFuturesMarginMode('isolated')}>Isolated</button>
-                      <button type="button" className={futuresMarginMode === 'cross' ? 'active' : ''} onClick={() => setFuturesMarginMode('cross')}>Cross</button>
-                    </div>
+                    <AutoTradeOptionDropdown<'isolated' | 'cross'> label="Margin mode" value={futuresMarginMode} options={[{ value: 'isolated', label: 'Isolated' }, { value: 'cross', label: 'Cross' }]} onChange={setFuturesMarginMode} />
                   </div>
                   <div className="live-rules-value">{futuresMarginMode === 'isolated' ? 'Isolated' : 'Cross'}</div>
                 </div>}
@@ -7238,10 +7251,10 @@ function AutoTradePage({
               </div>
               <div className="ar-danger">
                 <div>
-                  <b>Close all spot positions</b>
-                  <small>Sells every open spot position at market price. Asks for confirmation first.</small>
+                  <b>{`Close all ${closeAllLabel(venueMode)} positions`}</b>
+                  <small>{closeAllText(venueMode)}</small>
                 </div>
-                <button type="button" className="danger-action-button" onClick={() => setCloseAllPending('spot')} disabled={portalView !== 'admin' || !binanceConnection.connected}>Close All Spot</button>
+                <button type="button" className="danger-action-button" onClick={() => setCloseAllPending(venueMode)} disabled={portalView !== 'admin' || !binanceConnection.connected}>{`Close all ${closeAllLabel(venueMode)}`}</button>
               </div>
             </div>
             {closeAllPending && createPortal(<div className="confirm-overlay" role="dialog" aria-modal="true">
