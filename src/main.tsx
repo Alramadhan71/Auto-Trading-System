@@ -816,8 +816,14 @@ function loadDemoSettings(): DemoSettingsMap {
     return {};
   }
 }
+// Spot and Futures are separate demo pages: demo-N trades Spot, demo-fN trades Futures.
+function demoMarketOf(id: SimulationExperimentId): 'spot' | 'futures' {
+  return id.startsWith('demo-f') ? 'futures' : 'spot';
+}
 function demoSettingsFor(map: DemoSettingsMap | undefined, id: SimulationExperimentId): DemoProfileSettings {
-  return { ...defaultDemoProfileSettings, ...(map?.[id] ?? {}) };
+  const market = demoMarketOf(id);
+  const saved = map?.[id];
+  return { ...defaultDemoProfileSettings, ...(saved ?? {}), venue: market, leverage: market === 'spot' ? 1 : (saved?.leverage ?? 3) };
 }
 
 // Only the profile's own settings decide which signals it shows. Signals from other markets are never part of a demo.
@@ -7904,8 +7910,8 @@ function DashboardPage({
     return () => { active = false; window.clearInterval(timer); };
   }, []);
   // One demo page per enabled strategy: Demo Trading 1..N.
-  const demoExperiments = useMemo(() => stats.map((_, index) => ({ id: `demo-${index + 1}`, name: `Demo Trading ${index + 1}` })), [stats]);
-  const simulationNavItems = useMemo<{ id: SimulationViewId; name: string }[]>(() => [{ id: 'compare', name: 'Overview' }, ...demoExperiments], [demoExperiments]);
+  const demoExperiments = useMemo(() => stats.flatMap((_, index) => [{ id: `demo-${index + 1}`, name: `Demo Trading ${index + 1}` }, { id: `demo-f${index + 1}`, name: `Demo Trading ${index + 1}` }]), [stats]);
+  const simulationNavItems = useMemo<{ id: SimulationViewId; name: string }[]>(() => [{ id: 'compare', name: 'Overview' }, ...demoExperiments.map(experiment => ({ id: experiment.id, name: demoMarketOf(experiment.id) === 'futures' ? `Futures · ${experiment.name}` : experiment.name }))], [demoExperiments]);
   // Pushes each demo page's settings to the server, so its paper account trades what the page shows.
   const demoSettingsSentRef = useRef<Record<string, string>>({});
   useEffect(() => {
@@ -7945,10 +7951,10 @@ function DashboardPage({
     const now = Date.now();
     setDemoSettings(prev => {
       const next = { ...prev };
-      for (const [index, experiment] of demoExperiments.entries()) {
+      // A market's button only touches that market's pages.
+      const scoped = demoExperiments.filter(experiment => !market || demoMarketOf(experiment.id) === market);
+      for (const [index, experiment] of scoped.entries()) {
         const cfg = demoSettingsFor(prev, experiment.id);
-        // A market button only touches the pages that trade that market ("both" pages count for either).
-        if (market && cfg.venue !== 'both' && cfg.venue !== market) continue;
         const last = cfg.runs[cfg.runs.length - 1];
         const isRunning = !!last && last.to === undefined;
         const runs = on
@@ -8158,7 +8164,7 @@ function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onO
     const equity = account?.equityUsdt ?? starting;
     // A page that selects exactly one strategy shows that strategy's name as its title.
     const single = cfg.strategyIds.length === 1 ? stats.find(item => item.strategyId === cfg.strategyIds[0])?.name : undefined;
-    return { experiment, account, rows, cfg, running, equity, netPct: (equity - starting) / starting * 100, title: running && single ? single : experiment.name };
+    return { experiment, account, rows, cfg, market: demoMarketOf(experiment.id), running, equity, netPct: (equity - starting) / starting * 100, title: running && single ? single : experiment.name };
   }), [experiments, demoAccounts, demoSettings, stats]);
   const signedPct = (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`;
   const signedUsd = (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(2)} USDT`;
@@ -8169,8 +8175,7 @@ function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onO
   };
   const [market, setMarket] = useState<'spot' | 'futures'>('spot');
   // All pages stay visible in both tabs; pages outside the selected market are dimmed and their Start/Stop is not touched.
-  const inMarket = (card: { cfg: DemoProfileSettings }) => card.cfg.venue === market || card.cfg.venue === 'both';
-  const marketCards = cards.filter(inMarket);
+  const marketCards = cards.filter(card => card.market === market);
   const allRunning = marketCards.length > 0 && marketCards.every(card => card.running);
   return <section className="simulation-compare-panel">
     <div className="section-title compact dashboard-section-title"><h2>Overview</h2></div>
@@ -8182,9 +8187,7 @@ function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onO
       <button type="button" className={`demo-start-all ${allRunning ? 'stop' : 'start'}`} onClick={() => onToggleAll(!allRunning, market)}>{`${allRunning ? 'Stop' : 'Start'} ${market === 'spot' ? 'Spot' : 'Futures'}`}</button>
     </div>
     <div className="simulation-compare-grid">
-      {cards.map(({ experiment, account, rows, cfg, running, equity, netPct, title: strategyTitle }) => {
-        const matches = inMarket({ cfg });
-        const title = matches ? strategyTitle : experiment.name;
+      {marketCards.map(({ experiment, account, rows, cfg, running, equity, netPct, title }) => {
         const pnl = summarizeTradeRowPnl(rows);
         const openUsd = account?.openPnlUsdt ?? 0;
         const wins = rows.filter(row => row.status === 'WIN').length;
@@ -8195,13 +8198,13 @@ function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onO
           key={experiment.id}
           role="button"
           tabIndex={0}
-          className={`simulation-compare-card ${running ? 'is-running' : ''} ${matches ? '' : 'is-off-market'}`}
+          className={`simulation-compare-card ${running ? 'is-running' : ''}`}
           onClick={() => onOpen(experiment.id)}
           onKeyDown={event => { if (event.key === 'Enter') onOpen(experiment.id); }}
         >
           <header className="sim-card-head">
             <strong>{title}</strong>
-            <em className={running ? 'live' : ''}>{matches ? (running ? 'Running' : 'Stopped') : `Not ${market}`}</em>
+            <em className={running ? 'live' : ''}>{running ? 'Running' : 'Stopped'}</em>
           </header>
           <div className="sim-card-hero">
             <div><small>Total capital</small><strong>{`${equity.toFixed(2)} USDT`}</strong></div>
@@ -8971,11 +8974,11 @@ function DemoProfileView({ name, pageId, account, rows: allRows, settings, onSet
           <strong>{`${equity.toFixed(2)} USDT`}</strong>
           <small className={netUsd >= 0 ? 'good' : 'bad'}>{`${signedUsd(netUsd)} · ${signedPct(netPct)}`}</small>
         </div>
-        <small className="demo-settings-note">{`Starts at ${starting.toLocaleString('en-US')} USDT · one open trade per market, full capital per trade`}</small>
+        <small className="demo-settings-note">{`${settings.venue === 'futures' ? `Futures ${settings.leverage}x` : 'Spot'} page · starts at ${starting.toLocaleString('en-US')} USDT · one open trade at a time, full capital per trade`}</small>
       </div>
       <div className="backtest-form">
         <AutoTradeOptionDropdown<'single' | 'all'> label="Coins" value={settings.scope} options={[{ value: 'single', label: 'One coin' }, { value: 'all', label: 'All coins' }]} onChange={scope => onSettingsChange({ scope })} />
-        <AutoTradeOptionDropdown<'spot' | 'futures' | 'both'> label="Market" value={settings.venue} options={[{ value: 'spot', label: 'Spot' }, { value: 'futures', label: 'Futures' }, { value: 'both', label: 'Both' }]} onChange={venue => onSettingsChange({ venue })} />
+
         {settings.venue !== 'spot' && <AutoTradeOptionDropdown<string> label="Leverage" value={String(settings.leverage)} options={[1, 2, 3, 5, 10, 15, 20].map(value => ({ value: String(value), label: `${value}x` }))} onChange={leverage => onSettingsChange({ leverage: Number(leverage) })} />}
         {settings.scope === 'single'
           ? <BacktestSymbolPicker value={settings.coins[0] ?? 'BTCUSDT'} options={coinOptions} onChange={symbol => onSettingsChange({ coins: [symbol] })} />
@@ -8984,11 +8987,11 @@ function DemoProfileView({ name, pageId, account, rows: allRows, settings, onSet
         <BacktestMultiSelect<string> label="Strategies" options={stats.map(item => ({ value: item.strategyId, label: item.name }))} selected={settings.strategyIds} onChange={strategyIds => onSettingsChange({ strategyIds })} allLabel="All strategies" />
       </div>
     </section>
-    <div className="th-tabs demo-market-tabs">
+    {new Set(allRows.map(row => row.market)).size > 1 && <div className="th-tabs demo-market-tabs">
       <button type="button" className={marketFilter === 'all' ? 'on' : ''} onClick={() => setMarketFilter('all')}>All</button>
       <button type="button" className={marketFilter === 'spot' ? 'on' : ''} onClick={() => setMarketFilter('spot')}>Spot</button>
       <button type="button" className={marketFilter === 'futures' ? 'on' : ''} onClick={() => setMarketFilter('futures')}>Futures</button>
-    </div>
+    </div>}
     <div className="backtest-result">
       <div className="backtest-cards demo-cards">
         <article><span>Trades</span><strong>{rows.length}</strong></article>

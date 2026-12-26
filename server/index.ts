@@ -1237,20 +1237,28 @@ function restoreDemoAccounts(saved: unknown): DemoAccount[] {
       return account;
     });
 }
-// One page per enabled strategy count: demo-1 .. demo-N. Runs on load and before serving.
+// Each market has its own pages: demo-N trades Spot only, demo-fN trades Futures only.
+// A page's market comes from its id, so Spot and Futures never share settings, run state, capital or trades.
+function demoPageMarket(pageId: string): 'spot' | 'futures' {
+  return pageId.startsWith('demo-f') ? 'futures' : 'spot';
+}
+// One Spot page and one Futures page per enabled strategy count. Runs on load and before serving.
 function ensureDemoAccountsForStrategies() {
   for (let index = 1; index <= strategies.length; index += 1) {
-    const pageId = `demo-${index}`;
-    if (demoAccounts.some(account => account.pageId === pageId)) continue;
-    demoAccounts.push({
-      pageId,
-      startingUsdt: DEMO_STARTING_USDT,
-      balanceUsdt: DEMO_STARTING_USDT,
-      wallets: { spot: { startingUsdt: DEMO_STARTING_USDT, balanceUsdt: DEMO_STARTING_USDT } },
-      settings: defaultDemoAccountSettings(),
-      trades: [],
-      updatedAt: Date.now()
-    });
+    for (const market of ['spot', 'futures'] as const) {
+      const pageId = market === 'spot' ? `demo-${index}` : `demo-f${index}`;
+      if (demoAccounts.some(account => account.pageId === pageId)) continue;
+      const wallet = { startingUsdt: DEMO_STARTING_USDT, balanceUsdt: DEMO_STARTING_USDT };
+      demoAccounts.push({
+        pageId,
+        startingUsdt: DEMO_STARTING_USDT,
+        balanceUsdt: DEMO_STARTING_USDT,
+        wallets: market === 'spot' ? { spot: wallet } : { futures: wallet },
+        settings: { ...defaultDemoAccountSettings(), venue: market, leverage: market === 'futures' ? 3 : 1 },
+        trades: [],
+        updatedAt: Date.now()
+      });
+    }
   }
 }
 let demoAccounts: DemoAccount[] = [];
@@ -8754,8 +8762,11 @@ app.put('/api/demo/accounts/:pageId/settings', requireAdmin, (req, res) => {
   ensureDemoAccountsForStrategies();
   const account = findDemoAccount(req.params.pageId);
   if (!account) return res.status(404).json({ ok: false, message: 'Unknown demo page.' });
-  account.settings = sanitizeDemoAccountSettings(req.body);
-  for (const market of demoVenueMarkets(account.settings.venue)) demoWalletFor(account, market);
+  // The page's market is fixed by its id; a page never trades the other market.
+  const market = demoPageMarket(account.pageId);
+  const settings = sanitizeDemoAccountSettings(req.body);
+  account.settings = { ...settings, venue: market, leverage: market === 'spot' ? 1 : settings.leverage };
+  demoWalletFor(account, market);
   refreshDemoTotals(account);
   account.updatedAt = Date.now();
   saveState();
