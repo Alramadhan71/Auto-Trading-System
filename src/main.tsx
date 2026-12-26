@@ -7956,21 +7956,23 @@ function DashboardPage({
     setDemoPageMarket(demoMarketOf(id));
     selectDashboardTab('ledger');
   };
-  // Reset Spot / Futures: every page of that market goes back to starting capital and default settings, like a page reset.
-  const resetDemoMarket = async (market: 'spot' | 'futures') => {
-    const label = market === 'spot' ? 'Spot' : 'Futures';
-    if (!window.confirm(`Reset all ${label} demo pages? This deletes their paper trades, resets their capital to 1,000 USDT and their settings to defaults. The other market is not affected.`)) return;
-    const saved = loadDemoSettings();
+  // Reset Spot / Futures: every page of that market is cleared and its settings go back to default. The app stays where it is.
+  const resetDemoMarket = async (market: 'spot' | 'futures'): Promise<string | null> => {
+    const pages = demoExperiments.filter(experiment => demoMarketOf(experiment.id) === market);
     try {
-      for (const page of demoExperiments.filter(experiment => demoMarketOf(experiment.id) === market)) {
+      for (const page of pages) {
         await api<{ ok: boolean }>(`/api/demo/accounts/${encodeURIComponent(page.id)}/reset`, { method: 'POST' });
-        saved[page.id] = { ...defaultDemoProfileSettings, venue: market };
       }
-      localStorage.setItem(DEMO_SETTINGS_KEY, JSON.stringify(saved));
-      window.location.reload();
     } catch (error) {
-      window.alert(error instanceof Error ? error.message : 'Reset failed.');
+      return error instanceof Error ? error.message : 'Reset failed.';
     }
+    setDemoSettings(prev => {
+      const next = { ...prev };
+      for (const page of pages) next[page.id] = { ...defaultDemoProfileSettings, venue: market, leverage: market === 'futures' ? 3 : 1 };
+      return next;
+    });
+    api<{ accounts: DemoAccountView[] }>('/api/demo/accounts').then(data => setDemoAccounts(data.accounts ?? [])).catch(() => undefined);
+    return null;
   };
   // Start all / Stop all: every demo page starts (All coins, All strategies) or stops together.
   const toggleAllDemo = (on: boolean, market?: 'spot' | 'futures') => {
@@ -8180,7 +8182,7 @@ function SignalRoutingPreview({ signals, stats }: { signals: Signal[]; stats: St
   </section>;
 }
 
-function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onOpen, onToggleAll, onResetMarket }: { demoAccounts: DemoAccountView[]; demoSettings: DemoSettingsMap; experiments: { id: string; name: string }[]; stats: Stat[]; onOpen: (id: string) => void; onToggleAll: (on: boolean, market?: 'spot' | 'futures') => void; onResetMarket: (market: 'spot' | 'futures') => void }) {
+function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onOpen, onToggleAll, onResetMarket }: { demoAccounts: DemoAccountView[]; demoSettings: DemoSettingsMap; experiments: { id: string; name: string }[]; stats: Stat[]; onOpen: (id: string) => void; onToggleAll: (on: boolean, market?: 'spot' | 'futures') => void; onResetMarket: (market: 'spot' | 'futures') => Promise<string | null> }) {
   const cards = useMemo(() => experiments.map(experiment => {
     const account = demoAccounts.find(item => item.pageId === experiment.id);
     const rows = demoAccountRows(account);
@@ -8200,14 +8202,43 @@ function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onO
     return `${ids.length} strategies`;
   };
   const [market, setMarket] = useState<'spot' | 'futures'>('spot');
+  const [resetMarket, setResetMarket] = useState<'spot' | 'futures' | null>(null);
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetError, setResetError] = useState('');
   // All pages stay visible in both tabs; pages outside the selected market are dimmed and their Start/Stop is not touched.
   const marketCards = cards.filter(card => card.market === market);
   const allRunning = marketCards.length > 0 && marketCards.every(card => card.running);
   return <section className="simulation-compare-panel">
     <div className="section-title compact dashboard-section-title"><h2>Overview</h2></div>
+    {resetMarket && <div className="theme-overlay" role="dialog" aria-modal="true">
+      <div className="theme-modal confirm-modal">
+        <header>
+          <div>
+            <span className="eyebrow">Sensitive Action</span>
+            <h3>{`Reset ${resetMarket === 'spot' ? 'Spot' : 'Futures'} demo?`}</h3>
+          </div>
+          <button type="button" onClick={() => setResetMarket(null)}>Close</button>
+        </header>
+        <p>{`All ${resetMarket === 'spot' ? 'Spot' : 'Futures'} trades will be deleted and capital returns to 1,000 USDT. ${resetMarket === 'spot' ? 'Futures' : 'Spot'} is not affected.`}</p>
+        {resetError && <p className="bad">{resetError}</p>}
+        <div className="confirm-modal-actions">
+          <button type="button" className="ghost" onClick={() => setResetMarket(null)} disabled={resetBusy}>Cancel</button>
+          <button type="button" className="danger" disabled={resetBusy} onClick={() => {
+            const target = resetMarket;
+            setResetBusy(true);
+            setResetError('');
+            void onResetMarket(target).then(error => {
+              setResetBusy(false);
+              if (error) setResetError(error);
+              else setResetMarket(null);
+            });
+          }}>{resetBusy ? 'Resetting...' : `Reset ${resetMarket === 'spot' ? 'Spot' : 'Futures'}`}</button>
+        </div>
+      </div>
+    </div>}
     <div className="demo-overview-controls">
       <button type="button" className={`demo-start-all ${allRunning ? 'stop' : 'start'}`} onClick={() => onToggleAll(!allRunning, market)}>{`${allRunning ? 'Stop' : 'Start'} ${market === 'spot' ? 'Spot' : 'Futures'}`}</button>
-      <button type="button" className="demo-control-button" onClick={() => onResetMarket(market)}>{`Reset ${market === 'spot' ? 'Spot' : 'Futures'}`}</button>
+      <button type="button" className="demo-control-button" onClick={() => { setResetError(''); setResetMarket(market); }}>{`Reset ${market === 'spot' ? 'Spot' : 'Futures'}`}</button>
       <div className="th-tabs">
         <button type="button" className={market === 'spot' ? 'on' : ''} onClick={() => setMarket('spot')}>Spot</button>
         <button type="button" className={market === 'futures' ? 'on' : ''} onClick={() => setMarket('futures')}>Futures</button>
@@ -8955,11 +8986,10 @@ function DemoProfileView({ name, pageId, account, rows: allRows, settings, onSet
     setResetError('');
     try {
       await api<{ ok: boolean }>(`/api/demo/accounts/${encodeURIComponent(pageId)}/reset`, { method: 'POST' });
-      // Settings go back to defaults, written straight to storage so the reload cannot race the state update.
-      const savedSettings = loadDemoSettings();
-      savedSettings[pageId] = { ...defaultDemoProfileSettings };
-      localStorage.setItem(DEMO_SETTINGS_KEY, JSON.stringify(savedSettings));
-      window.location.reload();
+      // Settings go back to defaults on this page, without reloading the app.
+      onSettingsChange({ ...defaultDemoProfileSettings, venue: settings.venue, leverage: settings.venue === 'spot' ? 1 : 3 });
+      setResetOpen(false);
+      setResetBusy(false);
     } catch (error) {
       setResetError(error instanceof Error ? error.message : 'Reset failed.');
       setResetBusy(false);
