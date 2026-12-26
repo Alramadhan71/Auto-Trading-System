@@ -4967,11 +4967,17 @@ function AutoTradePage({
     }
   };
 
+  // Close-all confirmation uses the site's own dialog, worded for the market being closed.
+  const [closeAllPending, setCloseAllPending] = useState<ExecutionVenueMode | null>(null);
+  const closeAllLabel = (venue: ExecutionVenueMode) => venue === 'both' ? 'Spot and Futures' : venue === 'spot' ? 'Spot' : 'Futures';
+  const closeAllText = (venue: ExecutionVenueMode) => venue === 'spot'
+    ? 'Every open Spot position will be sold at market price. This cannot be undone.'
+    : venue === 'futures'
+      ? 'Every open Futures position will be closed at market price. This cannot be undone.'
+      : 'Every open Spot and Futures position will be closed at market price. This cannot be undone.';
   const closeAllVenuePositions = async (venue: ExecutionVenueMode) => {
     if (portalView !== 'admin') return;
-    const venueLabel = venue === 'both' ? 'Spot and Futures' : venue === 'spot' ? 'Spot' : 'Futures';
-    const confirmed = window.confirm(`Close every open Binance ${venueLabel} position now? This sends real MARKET close orders and re-enables all strategies.`);
-    if (!confirmed) return;
+    const venueLabel = closeAllLabel(venue);
     setRulesSaveMessage(`Closing all Binance ${venueLabel} positions...`);
     try {
       const response = await api<{ ok: boolean; closedCount: number; failedCount: number; message?: string }>(`/api/binance/${venue}/close-all`, {
@@ -7235,9 +7241,25 @@ function AutoTradePage({
                   <b>Close all spot positions</b>
                   <small>Sells every open spot position at market price. Asks for confirmation first.</small>
                 </div>
-                <button type="button" className="danger-action-button" onClick={() => { if (window.confirm('Close all open spot positions now?')) closeAllVenuePositions('spot'); }} disabled={portalView !== 'admin' || !binanceConnection.connected}>Close All Spot</button>
+                <button type="button" className="danger-action-button" onClick={() => setCloseAllPending('spot')} disabled={portalView !== 'admin' || !binanceConnection.connected}>Close All Spot</button>
               </div>
             </div>
+            {closeAllPending && createPortal(<div className="confirm-overlay" role="dialog" aria-modal="true">
+              <div className="theme-modal confirm-modal">
+                <header>
+                  <div>
+                    <span className="eyebrow">Sensitive Action</span>
+                    <h3>{`Close all ${closeAllLabel(closeAllPending)} positions?`}</h3>
+                  </div>
+                  <button type="button" onClick={() => setCloseAllPending(null)}>Close</button>
+                </header>
+                <p>{closeAllText(closeAllPending)}</p>
+                <div className="confirm-modal-actions">
+                  <button type="button" className="ghost" onClick={() => setCloseAllPending(null)}>Cancel</button>
+                  <button type="button" className="danger" onClick={() => { const venue = closeAllPending; setCloseAllPending(null); void closeAllVenuePositions(venue); }}>{`Close all ${closeAllLabel(closeAllPending)}`}</button>
+                </div>
+              </div>
+            </div>, document.body)}
             <div className="shadow-rule-actions live-rules-actions">
               {rulesSaveMessage && <small className="admin-credential-message good">{rulesSaveMessage}</small>}
             </div>
