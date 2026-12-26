@@ -1151,7 +1151,7 @@ const DEFAULT_SELECTED_TIMEFRAMES: Timeframe[] = [...SUPPORTED_TIMEFRAMES];
 // They never touch the shared signal list, the Spot & Futures ledger or Binance.
 const DEMO_STARTING_USDT = 1000;
 const DEMO_ROUND_TRIP_FEE_PCT = 0.2;
-type DemoAccountSettings = { scope: 'single' | 'all'; coins: string[]; timeframes: Timeframe[]; strategyIds: string[]; running: boolean };
+type DemoAccountSettings = { scope: 'single' | 'all'; coins: string[]; timeframes: Timeframe[]; strategyIds: string[]; running: boolean; venue: 'spot' | 'futures' | 'both'; leverage: number };
 type DemoAccountTrade = {
   id: number;
   signalId: number;
@@ -1168,6 +1168,10 @@ type DemoAccountTrade = {
   closedAt?: number;
   closePrice?: number;
   pnlPct?: number;
+  // Futures paper trades: leverage multiplies the move on the page's capital, and liquidationPrice closes the trade at a full loss.
+  market?: 'spot' | 'futures';
+  leverage?: number;
+  liquidationPrice?: number;
 };
 type DemoAccount = {
   pageId: string;
@@ -1178,7 +1182,7 @@ type DemoAccount = {
   updatedAt: number;
 };
 function defaultDemoAccountSettings(): DemoAccountSettings {
-  return { scope: 'single', coins: ['BTCUSDT'], timeframes: [], strategyIds: ['scalp-ema-pullback'], running: false };
+  return { scope: 'single', coins: ['BTCUSDT'], timeframes: [], strategyIds: ['scalp-ema-pullback'], running: false, venue: 'spot', leverage: 1 };
 }
 function sanitizeDemoAccountSettings(input: unknown): DemoAccountSettings {
   const body = (input && typeof input === 'object' ? input : {}) as Record<string, unknown>;
@@ -1191,7 +1195,9 @@ function sanitizeDemoAccountSettings(input: unknown): DemoAccountSettings {
     coins: names(body.coins, 500),
     timeframes: names(body.timeframes, 8).filter((item): item is Timeframe => SUPPORTED_TIMEFRAMES.includes(item as Timeframe)),
     strategyIds: names(body.strategyIds, 100).filter(id => known.has(id)),
-    running: body.running === true
+    running: body.running === true,
+    venue: body.venue === 'futures' || body.venue === 'both' ? body.venue : 'spot',
+    leverage: Math.max(1, Math.min(20, Math.floor(Number(body.leverage) || 1)))
   };
 }
 function restoreDemoAccounts(saved: unknown): DemoAccount[] {
@@ -3640,6 +3646,8 @@ async function evaluateExecutionCandidate(signal: TradeSignal) {
   const symbolRules = getSymbolRules(signal.symbol, signal.market);
   const exchangeMinNotional = symbolRules?.minNotional ?? (signal.market === 'futures' ? 5 : 5);
   if (signal.market === 'spot' && signal.side !== 'LONG') failedRules.push('Allowed Direction');
+  // The venue chosen on the Auto-Trade page is enforced here: a futures signal never reaches execution when only spot is selected, and vice versa.
+  if (rules.ruleToggles.tradingVenue && rules.venueMode !== 'both' && signal.market !== rules.venueMode) failedRules.push('Trading Venue');
   if (rules.strategyScope === 'single' && rules.strategyId && signal.strategyId !== rules.strategyId) failedRules.push('Strategy Filter');
   if (rules.coinScope === 'single' && rules.coin && signal.symbol !== rules.coin) failedRules.push('Coin Filter');
   const openSignals = executionSignals.filter(item =>
@@ -7403,15 +7411,17 @@ async function resetPrivateTelegramWebhook() {
 
 // Called for every new signal. Only spot signals are offered; a profile takes one only while it is running and flat.
 function offerSignalToDemoAccounts(signal: TradeSignal) {
-  if (signal.market !== 'spot' || signal.status !== 'OPEN') return;
+  if (signal.status !== 'OPEN') return;
   let changed = false;
   for (const account of demoAccounts) {
     const { settings } = account;
     if (!settings.running) continue;
+    if (settings.venue !== 'both' && settings.venue !== signal.market) continue;
     if (account.trades.some(trade => trade.status === 'OPEN')) continue;
     if (settings.scope === 'single' && settings.coins[0] && signal.symbol !== settings.coins[0]) continue;
     if (settings.timeframes.length > 0 && !settings.timeframes.includes(signal.timeframe)) continue;
     if (settings.strategyIds.length > 0 && !settings.strategyIds.includes(signal.strategyId)) continue;
+    const leverage = signal.market === 'futures' ? settings.leverage : 1;
     account.trades.push({
       id: signal.id,
       signalId: signal.id,
@@ -7424,7 +7434,10 @@ function offerSignalToDemoAccounts(signal: TradeSignal) {
       takeProfit: signal.takeProfit,
       plannedExitAt: signal.plannedExitAt,
       openedAt: signal.openedAt,
-      status: 'OPEN'
+      status: 'OPEN',
+      market: signal.market,
+      leverage,
+      liquidationPrice: leverage > 1 ? (signal.side === 'LONG' ? signal.entry * (1 - 1 / leverage) : signal.entry * (1 + 1 / leverage)) : undefined
     });
     account.updatedAt = Date.now();
     changed = true;
@@ -7432,26 +7445,38 @@ function offerSignalToDemoAccounts(signal: TradeSignal) {
   if (changed) saveState();
 }
 
-// Checks each open demo trade against live spot prices: stop, target, or planned exit time.
+// Checks each open demo trade against live prices (spot or futures): liquidation, stop, target, or planned exit time.
+function demoTradePrice(trade: DemoAccountTrade) {
+  return (trade.market === 'futures' ? futuresTickers : tickers).get(trade.symbol)?.price;
+}
+
 function updateDemoAccounts() {
   let changed = false;
   for (const account of demoAccounts) {
     const trade = account.trades.find(item => item.status === 'OPEN');
     if (!trade) continue;
-    const price = tickers.get(trade.symbol)?.price;
+    const price = demoTradePrice(trade);
     if (!price || !Number.isFinite(price)) continue;
+    const liquidated = trade.liquidationPrice !== undefined && (trade.side === 'LONG' ? price <= trade.liquidationPrice : price >= trade.liquidationPrice);
     const hitStop = trade.side === 'LONG' ? price <= trade.stopLoss : price >= trade.stopLoss;
     const hitTarget = trade.side === 'LONG' ? price >= trade.takeProfit : price <= trade.takeProfit;
     const timedOut = trade.plannedExitAt !== undefined && Date.now() >= trade.plannedExitAt;
-    if (!hitStop && !hitTarget && !timedOut) continue;
-    closeDemoAccountTrade(account, trade, hitStop ? trade.stopLoss : hitTarget ? trade.takeProfit : price);
+    if (!liquidated && !hitStop && !hitTarget && !timedOut) continue;
+    const exitPrice = liquidated && trade.liquidationPrice !== undefined ? trade.liquidationPrice : hitStop ? trade.stopLoss : hitTarget ? trade.takeProfit : price;
+    closeDemoAccountTrade(account, trade, exitPrice);
     changed = true;
   }
   if (changed) saveState();
 }
 
+// Net % on the page's capital: the move times leverage, minus fees on the leveraged size. A futures trade cannot lose more than its capital.
+function demoTradeNetPct(trade: DemoAccountTrade, exitPrice: number) {
+  const leverage = trade.leverage ?? 1;
+  return Math.max(-100, percent(trade.entry, exitPrice, trade.side) * leverage - DEMO_ROUND_TRIP_FEE_PCT * leverage);
+}
+
 function closeDemoAccountTrade(account: DemoAccount, trade: DemoAccountTrade, exitPrice: number) {
-  const netPct = percent(trade.entry, exitPrice, trade.side) - DEMO_ROUND_TRIP_FEE_PCT;
+  const netPct = demoTradeNetPct(trade, exitPrice);
   trade.status = netPct >= 0 ? 'WIN' : 'LOSS';
   trade.closePrice = exitPrice;
   trade.closedAt = Date.now();
@@ -7464,8 +7489,8 @@ function demoAccountView(account: DemoAccount) {
   let openPnlPct = 0;
   const trades = account.trades.map(trade => {
     if (trade.status !== 'OPEN') return trade;
-    const markPrice = tickers.get(trade.symbol)?.price;
-    const livePnlPct = markPrice && markPrice > 0 ? percent(trade.entry, markPrice, trade.side) - DEMO_ROUND_TRIP_FEE_PCT : 0;
+    const markPrice = demoTradePrice(trade);
+    const livePnlPct = markPrice && markPrice > 0 ? demoTradeNetPct(trade, markPrice) : 0;
     openPnlPct = livePnlPct;
     return { ...trade, markPrice, livePnlPct };
   });

@@ -767,7 +767,7 @@ const DEMO_CAPITAL_USDT = 1000;
 const DEMO_SETTINGS_KEY = 'demoProfileSettings.v3';
 const DEMO_TIMEFRAMES: Timeframe[] = ['1m', '5m', '10m', '15m', '1h', '2h', '4h', '1d'];
 type DemoProfileRun = { from: number; to?: number };
-type DemoProfileSettings = { scope: 'single' | 'all'; coins: string[]; timeframes: Timeframe[]; strategyIds: string[]; runs: DemoProfileRun[] };
+type DemoProfileSettings = { scope: 'single' | 'all'; coins: string[]; timeframes: Timeframe[]; strategyIds: string[]; runs: DemoProfileRun[]; venue: 'spot' | 'futures' | 'both'; leverage: number };
 type DemoSettingsMap = Partial<Record<SimulationExperimentId, DemoProfileSettings>>;
 type DemoServerSettings = DemoProfileSettings & { running: boolean };
 type DemoAccountTrade = {
@@ -798,7 +798,7 @@ function demoAccountRows(account: DemoAccountView | undefined): SignalTradeRow[]
     } as unknown as SignalTradeRow;
   });
 }
-const defaultDemoProfileSettings: DemoProfileSettings = { scope: 'single', coins: ['BTCUSDT'], timeframes: [], strategyIds: ['scalp-ema-pullback'], runs: [] };
+const defaultDemoProfileSettings: DemoProfileSettings = { scope: 'single', coins: ['BTCUSDT'], timeframes: [], strategyIds: ['scalp-ema-pullback'], runs: [], venue: 'spot', leverage: 1 };
 function loadDemoSettings(): DemoSettingsMap {
   try {
     return JSON.parse(localStorage.getItem(DEMO_SETTINGS_KEY) ?? '{}') as DemoSettingsMap;
@@ -6815,11 +6815,12 @@ function AutoTradePage({
             <div className="venue-switch-panel">
               <div className="venue-switch-head">
                 <strong>Trading Venue</strong>
-                <span>{venueMode === 'spot' ? 'Shadow Spot' : 'Shadow Futures'}</span>
+                <span>{venueMode === 'spot' ? 'Shadow Spot' : venueMode === 'futures' ? 'Shadow Futures' : 'Shadow Spot + Futures'}</span>
               </div>
               <div className="venue-switch">
                 <button type="button" className={venueMode === 'spot' ? 'active' : ''} onClick={() => setVenueMode('spot')}>Spot</button>
                 <button type="button" className={venueMode === 'futures' ? 'active' : ''} onClick={() => setVenueMode('futures')}>Futures</button>
+                <button type="button" className={venueMode === 'both' ? 'active' : ''} onClick={() => setVenueMode('both')}>Both</button>
               </div>
             </div>
             {venueMode === 'futures' && <div className="portfolio-card-head">
@@ -7767,7 +7768,9 @@ function DashboardPage({
         coins: config.coins,
         timeframes: [],
         strategyIds: config.strategyIds,
-        running: config.runs.length > 0 && config.runs[config.runs.length - 1].to === undefined
+        running: config.runs.length > 0 && config.runs[config.runs.length - 1].to === undefined,
+        venue: config.venue,
+        leverage: config.leverage
       });
       if (demoSettingsSentRef.current[experiment.id] === body) continue;
       demoSettingsSentRef.current[experiment.id] = body;
@@ -8807,6 +8810,8 @@ function DemoProfileView({ name, pageId, account, rows, settings, onSettingsChan
       </div>
       <div className="backtest-form">
         <AutoTradeOptionDropdown<'single' | 'all'> label="Coins" value={settings.scope} options={[{ value: 'single', label: 'One coin' }, { value: 'all', label: 'All coins' }]} onChange={scope => onSettingsChange({ scope })} />
+        <AutoTradeOptionDropdown<'spot' | 'futures' | 'both'> label="Market" value={settings.venue} options={[{ value: 'spot', label: 'Spot' }, { value: 'futures', label: 'Futures' }, { value: 'both', label: 'Both' }]} onChange={venue => onSettingsChange({ venue })} />
+        {settings.venue !== 'spot' && <AutoTradeOptionDropdown<string> label="Leverage" value={String(settings.leverage)} options={[1, 2, 3, 5, 10, 15, 20].map(value => ({ value: String(value), label: `${value}x` }))} onChange={leverage => onSettingsChange({ leverage: Number(leverage) })} />}
         {settings.scope === 'single'
           ? <BacktestSymbolPicker value={settings.coins[0] ?? 'BTCUSDT'} options={coinOptions} onChange={symbol => onSettingsChange({ coins: [symbol] })} />
           : <BacktestCoinsPicker coins={coinOptions} />}
