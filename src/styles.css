@@ -24965,20 +24965,3 @@ body,
 .demo-overview-controls .demo-start-all { height: 42px; box-sizing: border-box; padding: 0 20px 0 16px; font-size: 14px; }
 .demo-overview-controls .demo-control-button { height: 42px; box-sizing: border-box; padding: 0 16px; display: inline-flex; align-items: center; }
 .demo-page-market-tabs { margin: 0 0 14px; }
-/* Header logo: transparent bull, larger, no dark square behind it */
-.shell-brand-mark.brand-logo-mark,
-.shell-brand .shell-brand-mark.brand-logo-mark {
-  width: 68px !important;
-  height: 68px !important;
-  min-width: 68px !important;
-  border: 0 !important;
-  background-color: transparent !important;
-  background-image: url('/brand-bull-transparent.webp') !important;
-  background-repeat: no-repeat !important;
-  background-position: center !important;
-  background-size: contain !important;
-  box-shadow: none !important;
-  filter: drop-shadow(0 8px 16px rgba(55, 125, 255, .28)) !important;
-}
-.shell-brand-mark.brand-logo-mark img { opacity: 0 !important; }
-
