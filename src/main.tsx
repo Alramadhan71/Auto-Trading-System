@@ -3088,6 +3088,7 @@ function HomePage({
         </div>
         <div className="home-market-switch">
           <button type="button" className={marketMode === 'spot' ? 'active' : ''} onClick={() => setMarketMode('spot')}>Spot</button>
+          <button type="button" className={marketMode === 'futures' ? 'active' : ''} onClick={() => setMarketMode('futures')}>Futures</button>
         </div>
       </div>
       <div className="price-strip home-top-market-strip">
