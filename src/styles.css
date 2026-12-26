@@ -24963,3 +24963,5 @@ body,
 .demo-overview-controls .th-tabs { margin: 0; height: 42px; box-sizing: border-box; align-items: center; }
 .demo-overview-controls .th-tabs button { height: 34px; padding: 0 18px; font-size: 14px; font-weight: 600; display: inline-flex; align-items: center; }
 .demo-overview-controls .demo-start-all { height: 42px; box-sizing: border-box; padding: 0 20px 0 16px; font-size: 14px; }
+.demo-overview-controls .demo-control-button { height: 42px; box-sizing: border-box; padding: 0 16px; display: inline-flex; align-items: center; }
+.demo-page-market-tabs { margin: 0 0 14px; }

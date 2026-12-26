@@ -820,6 +820,13 @@ function loadDemoSettings(): DemoSettingsMap {
 function demoMarketOf(id: SimulationExperimentId): 'spot' | 'futures' {
   return id.startsWith('demo-f') ? 'futures' : 'spot';
 }
+// A Demo Trading page is one strategy slot: demo-N is its Spot market and demo-fN its Futures market.
+function demoPageIdOf(id: string): string {
+  return id.replace(/^demo-f/, 'demo-');
+}
+function demoMarketIdOf(pageId: string, market: 'spot' | 'futures'): string {
+  return market === 'futures' ? pageId.replace(/^demo-/, 'demo-f') : pageId;
+}
 function demoSettingsFor(map: DemoSettingsMap | undefined, id: SimulationExperimentId): DemoProfileSettings {
   const market = demoMarketOf(id);
   const saved = map?.[id];
@@ -7894,6 +7901,7 @@ function DashboardPage({
   const [commandCustomTo, setCommandCustomTo] = useState(() => toDateInput(Date.now()));
   const [dashboardWorkspaceTab, setDashboardWorkspaceTab] = useState<'ledger' | 'compare' | 'options' | 'routing' | 'performance' | 'notifications'>('compare');
   const [activeSimulationLedgerId, setActiveSimulationLedgerId] = useState<SimulationLedgerId>('all-strategies');
+  const [demoPageMarket, setDemoPageMarket] = useState<'spot' | 'futures'>('spot');
   const [demoSettings, setDemoSettings] = useState<DemoSettingsMap>(loadDemoSettings);
   useEffect(() => { localStorage.setItem(DEMO_SETTINGS_KEY, JSON.stringify(demoSettings)); }, [demoSettings]);
   const updateDemoProfile = (id: SimulationExperimentId, next: DemoProfileSettings) => setDemoSettings(prev => ({ ...prev, [id]: next }));
@@ -7911,7 +7919,8 @@ function DashboardPage({
   }, []);
   // One demo page per enabled strategy: Demo Trading 1..N.
   const demoExperiments = useMemo(() => stats.flatMap((_, index) => [{ id: `demo-${index + 1}`, name: `Demo Trading ${index + 1}` }, { id: `demo-f${index + 1}`, name: `Demo Trading ${index + 1}` }]), [stats]);
-  const simulationNavItems = useMemo<{ id: SimulationViewId; name: string }[]>(() => [{ id: 'compare', name: 'Overview' }, ...demoExperiments.map(experiment => ({ id: experiment.id, name: demoMarketOf(experiment.id) === 'futures' ? `Futures · ${experiment.name}` : experiment.name }))], [demoExperiments]);
+  const demoPages = useMemo(() => stats.map((_, index) => ({ id: `demo-${index + 1}`, name: `Demo Trading ${index + 1}` })), [stats]);
+  const simulationNavItems = useMemo<{ id: SimulationViewId; name: string }[]>(() => [{ id: 'compare', name: 'Overview' }, ...demoPages], [demoPages]);
   // Pushes each demo page's settings to the server, so its paper account trades what the page shows.
   const demoSettingsSentRef = useRef<Record<string, string>>({});
   useEffect(() => {
@@ -7943,8 +7952,25 @@ function DashboardPage({
     if (tab === 'performance' || tab === 'notifications') setDashboardSidebarOpen(prev => ({ ...prev, analysis: true }));
   };
   const openDemoProfile = (id: string) => {
-    setActiveSimulationLedgerId(id);
+    setActiveSimulationLedgerId(demoPageIdOf(id));
+    setDemoPageMarket(demoMarketOf(id));
     selectDashboardTab('ledger');
+  };
+  // Reset Spot / Futures: every page of that market goes back to starting capital and default settings, like a page reset.
+  const resetDemoMarket = async (market: 'spot' | 'futures') => {
+    const label = market === 'spot' ? 'Spot' : 'Futures';
+    if (!window.confirm(`Reset all ${label} demo pages? This deletes their paper trades, resets their capital to 1,000 USDT and their settings to defaults. The other market is not affected.`)) return;
+    const saved = loadDemoSettings();
+    try {
+      for (const page of demoExperiments.filter(experiment => demoMarketOf(experiment.id) === market)) {
+        await api<{ ok: boolean }>(`/api/demo/accounts/${encodeURIComponent(page.id)}/reset`, { method: 'POST' });
+        saved[page.id] = { ...defaultDemoProfileSettings, venue: market };
+      }
+      localStorage.setItem(DEMO_SETTINGS_KEY, JSON.stringify(saved));
+      window.location.reload();
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : 'Reset failed.');
+    }
   };
   // Start all / Stop all: every demo page starts (All coins, All strategies) or stops together.
   const toggleAllDemo = (on: boolean, market?: 'spot' | 'futures') => {
@@ -8059,7 +8085,7 @@ function DashboardPage({
         </div>
         {dashboardWorkspaceTab === 'options' && <SimulationProfiles stats={stats} signals={signals} dashboard={dashboard} selected={selected} />}
         {dashboardWorkspaceTab === 'routing' && <SignalRoutingPreview signals={signals} stats={stats} />}
-        {dashboardWorkspaceTab === 'compare' && <SimulationCompare demoAccounts={demoAccounts} demoSettings={demoSettings} experiments={demoExperiments} stats={stats} onOpen={openDemoProfile} onToggleAll={toggleAllDemo} />}
+        {dashboardWorkspaceTab === 'compare' && <SimulationCompare demoAccounts={demoAccounts} demoSettings={demoSettings} experiments={demoExperiments} stats={stats} onOpen={openDemoProfile} onToggleAll={toggleAllDemo} onResetMarket={resetDemoMarket} />}
         {(['ledger', 'performance', 'notifications'].includes(dashboardWorkspaceTab)) && <PerformanceChart
           stats={stats}
           signals={signals}
@@ -8074,7 +8100,7 @@ function DashboardPage({
           onCommandCustomToChange={setCommandCustomTo}
           selected={selected}
           dashboardView={dashboardWorkspaceTab as 'ledger' | 'performance' | 'notifications'}
-          simulationLedgerId={activeSimulationLedgerId}
+          simulationLedgerId={activeSimulationLedgerId} demoPageMarket={demoPageMarket} onDemoPageMarketChange={setDemoPageMarket}
           demoSettings={demoSettings}
           demoAccounts={demoAccounts}
           onDemoSettingsChange={updateDemoProfile}
@@ -8154,7 +8180,7 @@ function SignalRoutingPreview({ signals, stats }: { signals: Signal[]; stats: St
   </section>;
 }
 
-function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onOpen, onToggleAll }: { demoAccounts: DemoAccountView[]; demoSettings: DemoSettingsMap; experiments: { id: string; name: string }[]; stats: Stat[]; onOpen: (id: string) => void; onToggleAll: (on: boolean, market?: 'spot' | 'futures') => void }) {
+function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onOpen, onToggleAll, onResetMarket }: { demoAccounts: DemoAccountView[]; demoSettings: DemoSettingsMap; experiments: { id: string; name: string }[]; stats: Stat[]; onOpen: (id: string) => void; onToggleAll: (on: boolean, market?: 'spot' | 'futures') => void; onResetMarket: (market: 'spot' | 'futures') => void }) {
   const cards = useMemo(() => experiments.map(experiment => {
     const account = demoAccounts.find(item => item.pageId === experiment.id);
     const rows = demoAccountRows(account);
@@ -8180,11 +8206,12 @@ function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onO
   return <section className="simulation-compare-panel">
     <div className="section-title compact dashboard-section-title"><h2>Overview</h2></div>
     <div className="demo-overview-controls">
+      <button type="button" className={`demo-start-all ${allRunning ? 'stop' : 'start'}`} onClick={() => onToggleAll(!allRunning, market)}>{`${allRunning ? 'Stop' : 'Start'} ${market === 'spot' ? 'Spot' : 'Futures'}`}</button>
+      <button type="button" className="demo-control-button" onClick={() => onResetMarket(market)}>{`Reset ${market === 'spot' ? 'Spot' : 'Futures'}`}</button>
       <div className="th-tabs">
         <button type="button" className={market === 'spot' ? 'on' : ''} onClick={() => setMarket('spot')}>Spot</button>
         <button type="button" className={market === 'futures' ? 'on' : ''} onClick={() => setMarket('futures')}>Futures</button>
       </div>
-      <button type="button" className={`demo-start-all ${allRunning ? 'stop' : 'start'}`} onClick={() => onToggleAll(!allRunning, market)}>{`${allRunning ? 'Stop' : 'Start'} ${market === 'spot' ? 'Spot' : 'Futures'}`}</button>
     </div>
     <div className="simulation-compare-grid">
       {marketCards.map(({ experiment, account, rows, cfg, running, equity, netPct, title }) => {
@@ -9047,10 +9074,12 @@ function PerformanceChart({
   onCommandCustomToChange,
   selected,
   dashboardView,
-  simulationLedgerId = 'all-strategies',
+  simulationLedgerId: pageLedgerId = 'all-strategies',
   demoSettings,
   demoAccounts,
-  onDemoSettingsChange
+  onDemoSettingsChange,
+  demoPageMarket = 'spot',
+  onDemoPageMarketChange
 }: {
   stats: Stat[];
   signals: Signal[];
@@ -9070,7 +9099,11 @@ function PerformanceChart({
   demoSettings?: DemoSettingsMap;
   demoAccounts?: DemoAccountView[];
   onDemoSettingsChange?: (id: SimulationExperimentId, next: DemoProfileSettings) => void;
+  demoPageMarket?: 'spot' | 'futures';
+  onDemoPageMarketChange?: (market: 'spot' | 'futures') => void;
 }) {
+  // The page's market decides which demo account (demo-N Spot or demo-fN Futures) the page shows.
+  const simulationLedgerId = pageLedgerId === 'all-strategies' ? pageLedgerId : demoMarketIdOf(pageLedgerId, demoPageMarket);
   const performanceCommandRef = useRef<HTMLElement | null>(null);
   const tradeLedgerRef = useRef<HTMLDivElement | null>(null);
   const [selectedStrategyId, setSelectedStrategyId] = useState('all');
@@ -9237,7 +9270,7 @@ function PerformanceChart({
   }), [metricRows]);
   const metricPnlCards = useMemo(() => summarizeTradeRowPnl(metricRows), [metricRows]);
   const acceptedLedgerPnlCards = useMemo(() => summarizeTradeRowPnl(acceptedTradeRows), [acceptedTradeRows]);
-  const activeSimulationExperiment = { name: `Demo Trading ${simulationLedgerId.replace('demo-', '')}` };
+  const activeSimulationExperiment = { name: `Demo Trading ${pageLedgerId.replace('demo-', '')}` };
   const hasExperimentSimulationControls = simulationLedgerId !== 'all-strategies';
   const performanceRows = useMemo(() => performanceSignals.map(signal => {
     const marketPrice = tickers.get(signal.symbol)?.price;
@@ -9414,7 +9447,13 @@ function PerformanceChart({
     return () => window.clearTimeout(timer);
   }, [ledgerSimulationDraft, ledgerSimulationSettings]);
   if (dashboardView === 'ledger' && activeDemoSettings && simulationLedgerId !== 'all-strategies') {
-    return <DemoProfileView name={`Demo Trading ${simulationLedgerId.replace('demo-', '')}`} pageId={simulationLedgerId} account={(demoAccounts ?? []).find(account => account.pageId === simulationLedgerId)} rows={demoAccountRows((demoAccounts ?? []).find(account => account.pageId === simulationLedgerId))} settings={activeDemoSettings} onSettingsChange={updateDemoSettings} stats={stats} />;
+    return <>
+      <div className="th-tabs demo-page-market-tabs">
+        <button type="button" className={demoPageMarket === 'spot' ? 'on' : ''} onClick={() => onDemoPageMarketChange?.('spot')}>Spot</button>
+        <button type="button" className={demoPageMarket === 'futures' ? 'on' : ''} onClick={() => onDemoPageMarketChange?.('futures')}>Futures</button>
+      </div>
+      <DemoProfileView key={simulationLedgerId} name={`Demo Trading ${pageLedgerId.replace('demo-', '')}`} pageId={simulationLedgerId} account={(demoAccounts ?? []).find(account => account.pageId === simulationLedgerId)} rows={demoAccountRows((demoAccounts ?? []).find(account => account.pageId === simulationLedgerId))} settings={activeDemoSettings} onSettingsChange={updateDemoSettings} stats={stats} />
+    </>;
   }
   return <section className="panel performance-command" id="performance-command" ref={performanceCommandRef}>
     {showPerformance && <div className="section-title dashboard-section-title performance-command-head">
