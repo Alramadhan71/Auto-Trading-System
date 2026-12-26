@@ -7042,14 +7042,39 @@ function AutoTradePage({
                 <h3>Market</h3>
                 <div className="live-rules-row">
                   <div className="live-rules-name">Venue<small>Market the system trades</small></div>
-                  <div className="live-rules-control"><span className="live-rules-fixed">Spot</span></div>
-                  <div className="live-rules-value">Spot</div>
+                  <div className="live-rules-control">
+                    <div className="venue-switch">
+                      <button type="button" className={venueMode === 'spot' ? 'active' : ''} onClick={() => setVenueMode('spot')}>Spot</button>
+                      <button type="button" className={venueMode === 'futures' ? 'active' : ''} onClick={() => setVenueMode('futures')}>Futures</button>
+                      <button type="button" className={venueMode === 'both' ? 'active' : ''} onClick={() => setVenueMode('both')}>Both</button>
+                    </div>
+                  </div>
+                  <div className="live-rules-value">{venueMode === 'spot' ? 'Spot' : venueMode === 'futures' ? 'Futures' : 'Spot + Futures'}</div>
                 </div>
                 <div className="live-rules-row">
-                  <div className="live-rules-name">Direction<small>Spot accepts long-only buy orders</small></div>
-                  <div className="live-rules-control"><span className="live-rules-fixed">Long only</span></div>
-                  <div className="live-rules-value">Long only</div>
+                  <div className="live-rules-name">Direction<small>{venueMode === 'spot' ? 'Spot accepts long-only buy orders' : venueMode === 'futures' ? 'Futures accepts long and short orders' : 'Spot long only, futures long and short'}</small></div>
+                  <div className="live-rules-control"><span className="live-rules-fixed">{venueMode === 'spot' ? 'Long only' : 'Long & Short'}</span></div>
+                  <div className="live-rules-value">{venueMode === 'spot' ? 'Long only' : 'Long & Short'}</div>
                 </div>
+                {venueMode !== 'spot' && <div className="live-rules-row">
+                  <div className="live-rules-name">Leverage<small>Futures leverage for this venue</small></div>
+                  <div className="live-rules-control">
+                    <div className="venue-switch">
+                      {[1, 2, 3, 5, 10, 15, 20].map(value => <button key={value} type="button" className={leverageValue === value ? 'active' : ''} onClick={() => setFuturesLeverage(String(value))}>{`${value}x`}</button>)}
+                    </div>
+                  </div>
+                  <div className="live-rules-value">{`${leverageValue}x`}</div>
+                </div>}
+                {venueMode !== 'spot' && <div className="live-rules-row">
+                  <div className="live-rules-name">Margin mode<small>Isolated keeps each position's margin separate</small></div>
+                  <div className="live-rules-control">
+                    <div className="venue-switch">
+                      <button type="button" className={futuresMarginMode === 'isolated' ? 'active' : ''} onClick={() => setFuturesMarginMode('isolated')}>Isolated</button>
+                      <button type="button" className={futuresMarginMode === 'cross' ? 'active' : ''} onClick={() => setFuturesMarginMode('cross')}>Cross</button>
+                    </div>
+                  </div>
+                  <div className="live-rules-value">{futuresMarginMode === 'isolated' ? 'Isolated' : 'Cross'}</div>
+                </div>}
               </div>
 
               <div className="live-rules-group">
