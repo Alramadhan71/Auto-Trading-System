@@ -783,7 +783,7 @@ type DemoServerSettings = DemoProfileSettings & { running: boolean };
 type DemoAccountTrade = {
   id: number; signalId: number; symbol: string; timeframe: Timeframe; strategyId: string; side: Side;
   entry: number; stopLoss: number; takeProfit: number; openedAt: number; status: 'OPEN' | 'WIN' | 'LOSS';
-  closedAt?: number; closePrice?: number; pnlPct?: number; markPrice?: number; livePnlPct?: number;
+  closedAt?: number; closePrice?: number; pnlPct?: number; markPrice?: number; livePnlPct?: number; market?: 'spot' | 'futures'; leverage?: number; liquidationPrice?: number;
 };
 type DemoAccountView = {
   pageId: string; startingUsdt: number; balanceUsdt: number; equityUsdt: number; openPnlUsdt: number;
@@ -797,7 +797,7 @@ function demoAccountRows(account: DemoAccountView | undefined): SignalTradeRow[]
     const pnl = open ? (trade.livePnlPct ?? 0) : (trade.pnlPct ?? 0);
     return {
       ...trade,
-      market: 'spot',
+      market: trade.market ?? 'spot',
       label: formatTradeLabel(trade.id),
       pnl,
       grossPnl: pnl,
@@ -7941,12 +7941,14 @@ function DashboardPage({
     selectDashboardTab('ledger');
   };
   // Start all / Stop all: every demo page starts (All coins, All strategies) or stops together.
-  const toggleAllDemo = (on: boolean) => {
+  const toggleAllDemo = (on: boolean, market?: 'spot' | 'futures') => {
     const now = Date.now();
     setDemoSettings(prev => {
       const next = { ...prev };
       for (const [index, experiment] of demoExperiments.entries()) {
         const cfg = demoSettingsFor(prev, experiment.id);
+        // A market button only touches the pages that trade that market ("both" pages count for either).
+        if (market && cfg.venue !== 'both' && cfg.venue !== market) continue;
         const last = cfg.runs[cfg.runs.length - 1];
         const isRunning = !!last && last.to === undefined;
         const runs = on
@@ -8146,7 +8148,7 @@ function SignalRoutingPreview({ signals, stats }: { signals: Signal[]; stats: St
   </section>;
 }
 
-function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onOpen, onToggleAll }: { demoAccounts: DemoAccountView[]; demoSettings: DemoSettingsMap; experiments: { id: string; name: string }[]; stats: Stat[]; onOpen: (id: string) => void; onToggleAll: (on: boolean) => void }) {
+function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onOpen, onToggleAll }: { demoAccounts: DemoAccountView[]; demoSettings: DemoSettingsMap; experiments: { id: string; name: string }[]; stats: Stat[]; onOpen: (id: string) => void; onToggleAll: (on: boolean, market?: 'spot' | 'futures') => void }) {
   const cards = useMemo(() => experiments.map(experiment => {
     const account = demoAccounts.find(item => item.pageId === experiment.id);
     const rows = demoAccountRows(account);
@@ -8165,14 +8167,20 @@ function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onO
     if (ids.length === 1) return stats.find(item => item.strategyId === ids[0])?.name ?? ids[0];
     return `${ids.length} strategies`;
   };
-  const allRunning = cards.length > 0 && cards.every(card => card.running);
+  const [market, setMarket] = useState<'spot' | 'futures'>('spot');
+  const visibleCards = cards.filter(card => card.cfg.venue === market || card.cfg.venue === 'both');
+  const allRunning = visibleCards.length > 0 && visibleCards.every(card => card.running);
   return <section className="simulation-compare-panel">
     <div className="section-title compact dashboard-section-title"><h2>Overview</h2></div>
     <div className="demo-overview-controls">
-      <button type="button" className={`demo-start-all ${allRunning ? 'stop' : 'start'}`} onClick={() => onToggleAll(!allRunning)}>{allRunning ? 'Stop all' : 'Start all'}</button>
+      <div className="th-tabs">
+        <button type="button" className={market === 'spot' ? 'on' : ''} onClick={() => setMarket('spot')}>Spot</button>
+        <button type="button" className={market === 'futures' ? 'on' : ''} onClick={() => setMarket('futures')}>Futures</button>
+      </div>
+      <button type="button" className={`demo-start-all ${allRunning ? 'stop' : 'start'}`} onClick={() => onToggleAll(!allRunning, market)}>{`${allRunning ? 'Stop' : 'Start'} ${market === 'spot' ? 'Spot' : 'Futures'}`}</button>
     </div>
     <div className="simulation-compare-grid">
-      {cards.map(({ experiment, account, rows, cfg, running, equity, netPct, title }) => {
+      {visibleCards.map(({ experiment, account, rows, cfg, running, equity, netPct, title }) => {
         const pnl = summarizeTradeRowPnl(rows);
         const openUsd = account?.openPnlUsdt ?? 0;
         const wins = rows.filter(row => row.status === 'WIN').length;
@@ -8197,6 +8205,8 @@ function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onO
             <div><small>Net PnL</small><strong className={netPct >= 0 ? 'good' : 'bad'}>{signedPct(netPct)}</strong></div>
           </div>
           <dl className="sim-card-lines">
+            <div><dt>Market</dt><dd>{cfg.venue === 'spot' ? 'Spot' : cfg.venue === 'futures' ? `Futures ${cfg.leverage}x` : `Spot + Futures (${cfg.leverage}x futures)`}</dd></div>
+            {openTrade?.market === 'futures' && openTrade.liquidationPrice !== undefined && <div><dt>Liquidation</dt><dd>{openTrade.liquidationPrice.toFixed(4)}</dd></div>}
             <div><dt>Coin</dt><dd>{openTrade ? `${openTrade.symbol} · ${openTrade.side}` : '—'}</dd></div>
             <div><dt>Open PnL</dt><dd className={openUsd >= 0 ? 'good' : 'bad'}>{signedUsd(openUsd)}</dd></div>
             <div><dt>Closed PnL</dt><dd className={pnl.closedPnl >= 0 ? 'good' : 'bad'}>{formatSignedPct(pnl.closedPnl)}</dd></div>
