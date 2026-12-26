@@ -3113,6 +3113,7 @@ function HomePage({
       </div>
       {!isStocks && !isSaudiStocks && <div className="feed-status-row">
         <FeedStatusBadge label="Spot" at={feedAt.spot} />
+        <FeedStatusBadge label="Futures" at={feedAt.futures} />
       </div>}
       {searchResults.length > 0 && <section className="results home-results">
         {searchResults.map(item => <article key={`${item.market}:${item.symbol}`} onClick={() => openSymbolChart(item.symbol, item.market)} role="button" tabIndex={0} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') openSymbolChart(item.symbol, item.market); }}>
