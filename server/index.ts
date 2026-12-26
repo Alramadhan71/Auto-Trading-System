@@ -1173,14 +1173,29 @@ type DemoAccountTrade = {
   leverage?: number;
   liquidationPrice?: number;
 };
+// Each market (spot, futures) has its own capital on a demo page. The page totals are the sums.
+type DemoWallet = { startingUsdt: number; balanceUsdt: number };
 type DemoAccount = {
   pageId: string;
   startingUsdt: number;
   balanceUsdt: number;
+  wallets: Partial<Record<'spot' | 'futures', DemoWallet>>;
   settings: DemoAccountSettings;
   trades: DemoAccountTrade[];
   updatedAt: number;
 };
+function demoVenueMarkets(venue: DemoAccountSettings['venue']): ('spot' | 'futures')[] {
+  return venue === 'both' ? ['spot', 'futures'] : venue === 'futures' ? ['futures'] : ['spot'];
+}
+function demoWalletFor(account: DemoAccount, market: 'spot' | 'futures'): DemoWallet {
+  if (!account.wallets[market]) account.wallets[market] = { startingUsdt: DEMO_STARTING_USDT, balanceUsdt: DEMO_STARTING_USDT };
+  return account.wallets[market] as DemoWallet;
+}
+function refreshDemoTotals(account: DemoAccount) {
+  const wallets = Object.values(account.wallets).filter((wallet): wallet is DemoWallet => !!wallet);
+  account.startingUsdt = wallets.reduce((sum, wallet) => sum + wallet.startingUsdt, 0);
+  account.balanceUsdt = wallets.reduce((sum, wallet) => sum + wallet.balanceUsdt, 0);
+}
 function defaultDemoAccountSettings(): DemoAccountSettings {
   return { scope: 'single', coins: ['BTCUSDT'], timeframes: [], strategyIds: ['scalp-ema-pullback'], running: false, venue: 'spot', leverage: 1 };
 }
@@ -1206,14 +1221,20 @@ function restoreDemoAccounts(saved: unknown): DemoAccount[] {
     .filter(item => typeof item?.pageId === 'string' && item.pageId.length > 0)
     .map(item => {
       const balance = Number(item.balanceUsdt);
-      return {
+      const savedWallets = (item as { wallets?: DemoAccount['wallets'] }).wallets;
+      const account: DemoAccount = {
         pageId: item.pageId as string,
         startingUsdt: DEMO_STARTING_USDT,
-        balanceUsdt: Number.isFinite(balance) && balance >= 0 ? balance : DEMO_STARTING_USDT,
+        balanceUsdt: DEMO_STARTING_USDT,
+        // Accounts saved before markets had their own capital were spot-only.
+        wallets: savedWallets && typeof savedWallets === 'object' ? savedWallets : { spot: { startingUsdt: DEMO_STARTING_USDT, balanceUsdt: Number.isFinite(balance) && balance >= 0 ? balance : DEMO_STARTING_USDT } },
         settings: item.settings ? sanitizeDemoAccountSettings(item.settings) : defaultDemoAccountSettings(),
         trades: Array.isArray(item.trades) ? item.trades : [],
         updatedAt: Number(item.updatedAt) || Date.now()
       };
+      for (const market of demoVenueMarkets(account.settings.venue)) demoWalletFor(account, market);
+      refreshDemoTotals(account);
+      return account;
     });
 }
 // One page per enabled strategy count: demo-1 .. demo-N. Runs on load and before serving.
@@ -1225,6 +1246,7 @@ function ensureDemoAccountsForStrategies() {
       pageId,
       startingUsdt: DEMO_STARTING_USDT,
       balanceUsdt: DEMO_STARTING_USDT,
+      wallets: { spot: { startingUsdt: DEMO_STARTING_USDT, balanceUsdt: DEMO_STARTING_USDT } },
       settings: defaultDemoAccountSettings(),
       trades: [],
       updatedAt: Date.now()
@@ -7432,11 +7454,12 @@ function offerSignalToDemoAccounts(signal: TradeSignal) {
     const { settings } = account;
     if (!settings.running) continue;
     if (settings.venue !== 'both' && settings.venue !== signal.market) continue;
-    if (account.trades.some(trade => trade.status === 'OPEN')) continue;
+    if (account.trades.some(trade => trade.status === 'OPEN' && (trade.market ?? 'spot') === signal.market)) continue;
     if (settings.scope === 'single' && settings.coins[0] && signal.symbol !== settings.coins[0]) continue;
     if (settings.timeframes.length > 0 && !settings.timeframes.includes(signal.timeframe)) continue;
     if (settings.strategyIds.length > 0 && !settings.strategyIds.includes(signal.strategyId)) continue;
     const leverage = signal.market === 'futures' ? settings.leverage : 1;
+    demoWalletFor(account, signal.market);
     account.trades.push({
       id: signal.id,
       signalId: signal.id,
@@ -7468,8 +7491,8 @@ function demoTradePrice(trade: DemoAccountTrade) {
 function updateDemoAccounts() {
   let changed = false;
   for (const account of demoAccounts) {
-    const trade = account.trades.find(item => item.status === 'OPEN');
-    if (!trade) continue;
+    // Each market can hold its own open trade, so every open trade on the page is checked.
+    for (const trade of account.trades.filter(item => item.status === 'OPEN')) {
     const price = demoTradePrice(trade);
     if (!price || !Number.isFinite(price)) continue;
     const liquidated = trade.liquidationPrice !== undefined && (trade.side === 'LONG' ? price <= trade.liquidationPrice : price >= trade.liquidationPrice);
@@ -7480,6 +7503,7 @@ function updateDemoAccounts() {
     const exitPrice = liquidated && trade.liquidationPrice !== undefined ? trade.liquidationPrice : hitStop ? trade.stopLoss : hitTarget ? trade.takeProfit : price;
     closeDemoAccountTrade(account, trade, exitPrice);
     changed = true;
+    }
   }
   if (changed) saveState();
 }
@@ -7496,20 +7520,21 @@ function closeDemoAccountTrade(account: DemoAccount, trade: DemoAccountTrade, ex
   trade.closePrice = exitPrice;
   trade.closedAt = Date.now();
   trade.pnlPct = netPct;
-  account.balanceUsdt *= 1 + netPct / 100;
+  const wallet = demoWalletFor(account, trade.market ?? 'spot');
+  wallet.balanceUsdt *= 1 + netPct / 100;
+  refreshDemoTotals(account);
   account.updatedAt = Date.now();
 }
 
 function demoAccountView(account: DemoAccount) {
-  let openPnlPct = 0;
+  let openPnlUsdt = 0;
   const trades = account.trades.map(trade => {
     if (trade.status !== 'OPEN') return trade;
     const markPrice = demoTradePrice(trade);
     const livePnlPct = markPrice && markPrice > 0 ? demoTradeNetPct(trade, markPrice) : 0;
-    openPnlPct = livePnlPct;
+    openPnlUsdt += (account.wallets[trade.market ?? 'spot']?.balanceUsdt ?? 0) * livePnlPct / 100;
     return { ...trade, markPrice, livePnlPct };
   });
-  const openPnlUsdt = account.balanceUsdt * openPnlPct / 100;
   return {
     ...account,
     trades,
@@ -8730,6 +8755,8 @@ app.put('/api/demo/accounts/:pageId/settings', requireAdmin, (req, res) => {
   const account = findDemoAccount(req.params.pageId);
   if (!account) return res.status(404).json({ ok: false, message: 'Unknown demo page.' });
   account.settings = sanitizeDemoAccountSettings(req.body);
+  for (const market of demoVenueMarkets(account.settings.venue)) demoWalletFor(account, market);
+  refreshDemoTotals(account);
   account.updatedAt = Date.now();
   saveState();
   res.json({ ok: true, settings: account.settings });
@@ -8739,8 +8766,10 @@ app.post('/api/demo/accounts/:pageId/reset', requireAdmin, (req, res) => {
   ensureDemoAccountsForStrategies();
   const account = findDemoAccount(req.params.pageId);
   if (!account) return res.status(404).json({ ok: false, message: 'Unknown demo page.' });
-  account.balanceUsdt = account.startingUsdt;
   account.trades = [];
+  account.wallets = {};
+  for (const market of demoVenueMarkets(account.settings.venue)) demoWalletFor(account, market);
+  refreshDemoTotals(account);
   account.updatedAt = Date.now();
   saveState();
   res.json({ ok: true });

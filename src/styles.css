@@ -24958,3 +24958,5 @@ body,
 .notifications-market-tabs { margin: 12px 0 10px; }
 .notifications-search { width: 100%; max-width: 420px; margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--border, #263247); background: transparent; color: inherit; font: inherit; }
 .notifications-empty { opacity: 0.7; padding: 12px 0; }
+
+.simulation-compare-card.is-off-market { opacity: 0.5; }

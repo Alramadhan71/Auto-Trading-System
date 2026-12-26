@@ -8168,8 +8168,10 @@ function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onO
     return `${ids.length} strategies`;
   };
   const [market, setMarket] = useState<'spot' | 'futures'>('spot');
-  const visibleCards = cards.filter(card => card.cfg.venue === market || card.cfg.venue === 'both');
-  const allRunning = visibleCards.length > 0 && visibleCards.every(card => card.running);
+  // All pages stay visible in both tabs; pages outside the selected market are dimmed and their Start/Stop is not touched.
+  const inMarket = (card: { cfg: DemoProfileSettings }) => card.cfg.venue === market || card.cfg.venue === 'both';
+  const marketCards = cards.filter(inMarket);
+  const allRunning = marketCards.length > 0 && marketCards.every(card => card.running);
   return <section className="simulation-compare-panel">
     <div className="section-title compact dashboard-section-title"><h2>Overview</h2></div>
     <div className="demo-overview-controls">
@@ -8180,7 +8182,9 @@ function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onO
       <button type="button" className={`demo-start-all ${allRunning ? 'stop' : 'start'}`} onClick={() => onToggleAll(!allRunning, market)}>{`${allRunning ? 'Stop' : 'Start'} ${market === 'spot' ? 'Spot' : 'Futures'}`}</button>
     </div>
     <div className="simulation-compare-grid">
-      {visibleCards.map(({ experiment, account, rows, cfg, running, equity, netPct, title }) => {
+      {cards.map(({ experiment, account, rows, cfg, running, equity, netPct, title: strategyTitle }) => {
+        const matches = inMarket({ cfg });
+        const title = matches ? strategyTitle : experiment.name;
         const pnl = summarizeTradeRowPnl(rows);
         const openUsd = account?.openPnlUsdt ?? 0;
         const wins = rows.filter(row => row.status === 'WIN').length;
@@ -8191,13 +8195,13 @@ function SimulationCompare({ demoAccounts, demoSettings, experiments, stats, onO
           key={experiment.id}
           role="button"
           tabIndex={0}
-          className={`simulation-compare-card ${running ? 'is-running' : ''}`}
+          className={`simulation-compare-card ${running ? 'is-running' : ''} ${matches ? '' : 'is-off-market'}`}
           onClick={() => onOpen(experiment.id)}
           onKeyDown={event => { if (event.key === 'Enter') onOpen(experiment.id); }}
         >
           <header className="sim-card-head">
             <strong>{title}</strong>
-            <em className={running ? 'live' : ''}>{running ? 'Running' : 'Stopped'}</em>
+            <em className={running ? 'live' : ''}>{matches ? (running ? 'Running' : 'Stopped') : `Not ${market}`}</em>
           </header>
           <div className="sim-card-hero">
             <div><small>Total capital</small><strong>{`${equity.toFixed(2)} USDT`}</strong></div>
@@ -8873,7 +8877,7 @@ function signalRowsToTradeViews(rows: SignalTradeRow[]): BacktestTradeView[] {
 }
 
 // One demo profile: run control, settings in backtest order, summary cards and the backtest-style trade table.
-function DemoProfileView({ name, pageId, account, rows, settings, onSettingsChange, stats }: { name: string; pageId: string; account: DemoAccountView | undefined; rows: SignalTradeRow[]; settings: DemoProfileSettings; onSettingsChange: (patch: Partial<DemoProfileSettings>) => void; stats: Stat[] }) {
+function DemoProfileView({ name, pageId, account, rows: allRows, settings, onSettingsChange, stats }: { name: string; pageId: string; account: DemoAccountView | undefined; rows: SignalTradeRow[]; settings: DemoProfileSettings; onSettingsChange: (patch: Partial<DemoProfileSettings>) => void; stats: Stat[] }) {
   const [chart, setChart] = useState<{ trades: BacktestTradeView[]; focus: BacktestTradeView | null; timeframe: BacktestTimeframe } | null>(null);
   const [universe, setUniverse] = useState<string[]>([]);
   useEffect(() => {
@@ -8881,6 +8885,9 @@ function DemoProfileView({ name, pageId, account, rows, settings, onSettingsChan
       .then(data => setUniverse(data.universe ?? []))
       .catch(() => setUniverse([]));
   }, []);
+  // The table and figures below follow the market filter; capital and totals stay on the whole page.
+  const [marketFilter, setMarketFilter] = useState<'all' | 'spot' | 'futures'>('all');
+  const rows = allRows.filter(row => marketFilter === 'all' || row.market === marketFilter);
   const [resetOpen, setResetOpen] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
   const [resetError, setResetError] = useState('');
@@ -8964,7 +8971,7 @@ function DemoProfileView({ name, pageId, account, rows, settings, onSettingsChan
           <strong>{`${equity.toFixed(2)} USDT`}</strong>
           <small className={netUsd >= 0 ? 'good' : 'bad'}>{`${signedUsd(netUsd)} · ${signedPct(netPct)}`}</small>
         </div>
-        <small className="demo-settings-note">{`Starts at ${starting.toLocaleString('en-US')} USDT · one trade at a time, full capital per trade`}</small>
+        <small className="demo-settings-note">{`Starts at ${starting.toLocaleString('en-US')} USDT · one open trade per market, full capital per trade`}</small>
       </div>
       <div className="backtest-form">
         <AutoTradeOptionDropdown<'single' | 'all'> label="Coins" value={settings.scope} options={[{ value: 'single', label: 'One coin' }, { value: 'all', label: 'All coins' }]} onChange={scope => onSettingsChange({ scope })} />
@@ -8977,6 +8984,11 @@ function DemoProfileView({ name, pageId, account, rows, settings, onSettingsChan
         <BacktestMultiSelect<string> label="Strategies" options={stats.map(item => ({ value: item.strategyId, label: item.name }))} selected={settings.strategyIds} onChange={strategyIds => onSettingsChange({ strategyIds })} allLabel="All strategies" />
       </div>
     </section>
+    <div className="th-tabs demo-market-tabs">
+      <button type="button" className={marketFilter === 'all' ? 'on' : ''} onClick={() => setMarketFilter('all')}>All</button>
+      <button type="button" className={marketFilter === 'spot' ? 'on' : ''} onClick={() => setMarketFilter('spot')}>Spot</button>
+      <button type="button" className={marketFilter === 'futures' ? 'on' : ''} onClick={() => setMarketFilter('futures')}>Futures</button>
+    </div>
     <div className="backtest-result">
       <div className="backtest-cards demo-cards">
         <article><span>Trades</span><strong>{rows.length}</strong></article>
